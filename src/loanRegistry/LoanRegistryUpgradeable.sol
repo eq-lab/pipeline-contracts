@@ -277,14 +277,14 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
     function _recordPayment(uint256 loanId, RepaymentData calldata repayment)
         internal
         whenNotPaused
-        returns (uint256 repaymentId, bool carvedOut)
+        returns (uint256 repaymentId, bool toPocket)
     {
         LoanRegistryStorage storage $ = _getLoanRegistryStorage();
         MutableLoanData storage loan = _existingLoan($, loanId);
 
         _requireStatusRange(loan.status, LoanStatus.Performing, LoanStatus.Default);
         _validateRepayment($, loanId, loan, repayment);
-        carvedOut = loan.carvedOut;
+        toPocket = _paysToPocket($, loanId, loan);
 
         _advanceEpoch($, loanId);
 
@@ -381,12 +381,12 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         _requireStatusRange(loan.status, LoanStatus.Performing, LoanStatus.WatchList);
 
         uint256 loanOutstanding = _outstanding(loan);
-        bool firstDefault = !loan.carvedOut;
+        bool carve = !_paysToPocket($, loanId, loan);
 
         loan.status = LoanStatus.Default;
         loan.carvedOut = true;
 
-        uint256 moved = firstDefault ? _carveOut($, loanId, loanOutstanding) : 0;
+        uint256 moved = carve ? _carveOut($, loanId, loanOutstanding) : 0;
 
         emit StatusUpdated(loanId, LoanStatus.Default);
         emit LoanDefaulted(loanId, loanOutstanding, moved);
@@ -511,6 +511,14 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
     function _carveOut(LoanRegistryStorage storage $, uint256 loanId, uint256 amount) private returns (uint256 moved) {
         moved = $.stakedPlUsd.carveOut(loanId, amount);
         if (moved > amount) revert LoanRegistryCounterpartOverreported(amount, moved);
+    }
+
+    function _paysToPocket(LoanRegistryStorage storage $, uint256 loanId, MutableLoanData storage loan)
+        private
+        view
+        returns (bool)
+    {
+        return loan.carvedOut && $.pocket.hasHolders(loanId);
     }
 
     function _pocketBurn(LoanRegistryStorage storage $, uint256 loanId, uint256 amount)

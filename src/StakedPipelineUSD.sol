@@ -41,12 +41,14 @@ contract StakedPipelineUSD is
     error StakedPipelineUSDNotConfigured();
     error StakedPipelineUSDZeroAddress();
     error StakedPipelineUSDSameValue();
+    error StakedPipelineUSDZeroShares();
 
     /// @custom:storage-location erc7201:pipeline.storage.StakedPipelineUSD
     struct StakedPipelineUSDStorage {
         IPocket pocket;
         uint256 carveOutBlock;
         IMinter minter;
+        uint8 decimalsOffset;
     }
 
     // keccak256(abi.encode(uint256(keccak256("pipeline.storage.StakedPipelineUSD")) - 1)) & ~bytes32(uint256(0xff))
@@ -63,10 +65,11 @@ contract StakedPipelineUSD is
         _disableInitializers();
     }
 
-    function initialize(IERC20 asset, address authority) external initializer {
+    function initialize(IERC20 asset, address authority, uint8 decimalsOffset) external initializer {
         __ERC20_init("Staked Pipeline USD", "sPLUSD");
         __ERC4626_init(asset);
         __AccessManaged_init(authority);
+        _getStakedPipelineUSDStorage().decimalsOffset = decimalsOffset;
     }
 
     function carveOut(uint256 loanId, uint256 amount) external restricted returns (uint256 moved) {
@@ -74,9 +77,10 @@ contract StakedPipelineUSD is
         IPocket _pocket = $.pocket;
         if (address(_pocket) == address(0)) revert StakedPipelineUSDNotConfigured();
 
-        moved = _sendAssets(address(_pocket), amount);
+        uint256 supply = totalSupply();
+        if (supply != 0) moved = _sendAssets(address(_pocket), amount);
         $.carveOutBlock = block.number;
-        _pocket.open(loanId, moved, block.number, totalSupply());
+        _pocket.open(loanId, moved, block.number, supply);
 
         emit CarvedOut(loanId, amount, moved, block.number);
     }
@@ -165,6 +169,25 @@ contract StakedPipelineUSD is
 
     function decimals() public view override(ERC20Upgradeable, ERC4626Upgradeable, IERC20Metadata) returns (uint8) {
         return super.decimals();
+    }
+
+    function _convertToShares(uint256 assets, Math.Rounding rounding) internal view override returns (uint256) {
+        if (totalSupply() == 0) return assets * 10 ** _decimalsOffset();
+        return super._convertToShares(assets, rounding);
+    }
+
+    function _convertToAssets(uint256 shares, Math.Rounding rounding) internal view override returns (uint256) {
+        if (totalSupply() == 0) return Math.mulDiv(shares, 1, 10 ** _decimalsOffset(), rounding);
+        return super._convertToAssets(shares, rounding);
+    }
+
+    function _deposit(address caller, address receiver, uint256 assets, uint256 shares) internal override {
+        if (shares == 0) revert StakedPipelineUSDZeroShares();
+        super._deposit(caller, receiver, assets, shares);
+    }
+
+    function _decimalsOffset() internal view override returns (uint8) {
+        return _getStakedPipelineUSDStorage().decimalsOffset;
     }
 
     function _releaseVestedYield() private {

@@ -524,6 +524,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
     }
 
     function test_recordPaymentOnDefault() public {
+        _stake(SENIOR_TRANCHE);
         uint256 loanId = _drawAndDisburse();
         skip(YEAR);
         _setDefault(loanId);
@@ -549,6 +550,31 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
         assertEq(loanRegistry.outstanding(loanId), SENIOR_TRANCHE - 1_000_000);
         assertEq(uint8(loanRegistry.status(loanId)), uint8(ILoanRegistry.LoanStatus.Default));
+    }
+
+    function test_aRecoveryForAPocketWithNoHoldersDoesNotGoToIt() public {
+        uint256 loanId = _drawAndDisburse();
+        _setDefault(loanId);
+        assertFalse(pocket.hasHolders(loanId));
+
+        vm.prank(address(minter));
+        (, bool toPocket) = loanRegistry.recordPayment(loanId, _principal(1_000_000));
+        assertFalse(toPocket);
+        assertTrue(loanRegistry.loanMoney(loanId).carvedOut);
+    }
+
+    function test_redefaultCarvesAgainWhenThePocketHasNoHolders() public {
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, SENIOR_TRANCHE / 2);
+
+        vm.expectCall(address(sPlUsd), abi.encodeWithSelector(IStakedPipelineUSD.carveOut.selector), 2);
+        _setDefault(loanId);
+        vm.prank(loanRegistryManager);
+        loanRegistry.cure(loanId);
+        _setDefault(loanId);
+
+        assertEq(uint8(loanRegistry.status(loanId)), uint8(ILoanRegistry.LoanStatus.Default));
+        assertTrue(loanRegistry.loanMoney(loanId).carvedOut);
     }
 
     function test_unrecordPayment() public {

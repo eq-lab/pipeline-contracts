@@ -4,6 +4,7 @@ pragma solidity ^0.8.34;
 import {Test} from "forge-std/Test.sol";
 
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {AccessManager} from "@openzeppelin/contracts/access/manager/AccessManager.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 
@@ -135,7 +136,8 @@ contract PipelineTestSetUp is Test {
 
     function _setUpSPlUsd() private {
         StakedPipelineUSD implementation = new StakedPipelineUSD();
-        bytes memory data = abi.encodeWithSelector(StakedPipelineUSD.initialize.selector, plUsd, address(authority));
+        bytes memory data =
+            abi.encodeCall(StakedPipelineUSD.initialize, (IERC20(address(plUsd)), address(authority), 6));
         sPlUsd = StakedPipelineUSD(address(new ERC1967Proxy(address(implementation), data)));
 
         PipelinePocket pocketImplementation = new PipelinePocket();

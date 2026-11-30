@@ -16,6 +16,7 @@ import {PipelineTestSetUp} from "./PipelineTestSetUp.t.sol";
 contract StakedPipelineUSDTest is PipelineTestSetUp {
     uint256 constant UNIT = 1e6;
     uint256 constant YIELD_EPOCH = 30 days;
+    uint256 constant SHARE_UNIT = 1e6;
 
     address public user = makeAddr("user");
 
@@ -35,6 +36,7 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         assertEq(sPlUsd.asset(), address(plUsd));
         assertEq(sPlUsd.pocket(), address(pocket));
         assertEq(sPlUsd.minter(), address(minter));
+        assertEq(sPlUsd.decimals(), 12);
     }
 
     function test_notWhitelistedWithdrawalRecipient(address recipient) public {
@@ -131,7 +133,7 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         _stake(user, 50 * UNIT);
 
         assertEq(sPlUsd.balanceAt(user, 100), sPlUsd.balanceOf(user));
-        assertEq(sPlUsd.balanceAt(user, 100), 150 * UNIT);
+        assertEq(sPlUsd.balanceAt(user, 100), 150 * UNIT * SHARE_UNIT);
         assertEq(sPlUsd.balanceAt(user, 99), 0);
     }
 
@@ -244,7 +246,8 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
 
     function test_notConfigured() public {
         StakedPipelineUSD implementation = new StakedPipelineUSD();
-        bytes memory data = abi.encodeCall(StakedPipelineUSD.initialize, (IERC20(address(plUsd)), address(authority)));
+        bytes memory data =
+            abi.encodeCall(StakedPipelineUSD.initialize, (IERC20(address(plUsd)), address(authority), 6));
         StakedPipelineUSD bare = StakedPipelineUSD(address(new ERC1967Proxy(address(implementation), data)));
         bytes4 notConfigured = StakedPipelineUSD.StakedPipelineUSDNotConfigured.selector;
 
@@ -343,7 +346,7 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         vm.prank(mintCaller);
         minter.recordWireIn(lp, 10 * UNIT, 0, bytes32(uint256(1)));
 
-        assertEq(sPlUsd.balanceOf(lp), 10 * UNIT);
+        assertEq(sPlUsd.balanceOf(lp), 10 * UNIT * SHARE_UNIT);
         assertEq(sPlUsd.totalAssets(), 10 * UNIT);
     }
 
@@ -405,6 +408,83 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         vm.stopPrank();
     }
 
+    function test_carveOutWithNoSharesMovesNothing() public {
+        _stake(user, 10 * UNIT);
+        _redeemAll(user);
+        deal(address(plUsd), address(sPlUsd), 3 * UNIT, true);
+        assertEq(sPlUsd.totalSupply(), 0);
+
+        vm.prank(address(loanRegistry));
+        assertEq(sPlUsd.carveOut(7, 25 * UNIT), 0);
+
+        assertEq(plUsd.balanceOf(address(pocket)), 0);
+        assertEq(sPlUsd.totalAssets(), 3 * UNIT);
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(7);
+        assertEq(pocketData.snapshotBlock, 100);
+        assertEq(pocketData.supplyAtSnapshot, 0);
+        assertEq(pocketData.held, 0);
+    }
+
+    function test_theFirstDepositIntoAVaultWithNoSharesTakesWhatItHolds() public {
+        _stake(user, 10 * UNIT);
+        _redeemAll(user);
+        _vest(4 * UNIT);
+        minter.releaseYield();
+        assertEq(sPlUsd.totalSupply(), 0);
+        assertEq(sPlUsd.totalAssets(), 4 * UNIT);
+
+        assertEq(sPlUsd.previewDeposit(100 * UNIT), 100 * UNIT * SHARE_UNIT);
+        assertEq(sPlUsd.convertToShares(UNIT), UNIT * SHARE_UNIT);
+        assertEq(sPlUsd.convertToAssets(UNIT * SHARE_UNIT + 1), UNIT);
+        assertEq(sPlUsd.previewMint(UNIT * SHARE_UNIT + 1), UNIT + 1);
+
+        address b = makeAddr("b");
+        _stake(b, 100 * UNIT);
+        assertEq(sPlUsd.balanceOf(b), 100 * UNIT * SHARE_UNIT);
+        _assertRoundedDown(sPlUsd.convertToAssets(sPlUsd.balanceOf(b)), 104 * UNIT);
+
+        address c = makeAddr("c");
+        _stake(c, 5 * UNIT);
+        _assertRoundedDown(sPlUsd.convertToAssets(sPlUsd.balanceOf(c)), 5 * UNIT);
+    }
+
+    function test_mintIntoAVaultWithNoSharesTakesWhatItHolds() public {
+        deal(address(plUsd), address(sPlUsd), 4 * UNIT, true);
+
+        vm.startPrank(user);
+        plUsd.approve(address(sPlUsd), 10 * UNIT);
+        assertEq(sPlUsd.mint(10 * UNIT * SHARE_UNIT, user), 10 * UNIT);
+        vm.stopPrank();
+
+        _assertRoundedDown(sPlUsd.convertToAssets(sPlUsd.balanceOf(user)), 14 * UNIT);
+    }
+
+    function test_aDepositTooSmallForAShareIsRefused() public {
+        bytes4 zeroShares = StakedPipelineUSD.StakedPipelineUSDZeroShares.selector;
+
+        vm.startPrank(user);
+        plUsd.approve(address(sPlUsd), UNIT);
+        vm.expectRevert(zeroShares);
+        sPlUsd.deposit(0, user);
+        sPlUsd.deposit(1, user);
+        vm.stopPrank();
+
+        deal(address(plUsd), address(sPlUsd), 10 * UNIT + 1, true);
+        assertEq(sPlUsd.previewDeposit(1), 0);
+
+        vm.startPrank(user);
+        vm.expectRevert(zeroShares);
+        sPlUsd.deposit(1, user);
+        assertGt(sPlUsd.deposit(100, user), 0);
+        vm.stopPrank();
+    }
+
+    function test_aMintOfNoSharesIsRefused() public {
+        vm.prank(user);
+        vm.expectRevert(StakedPipelineUSD.StakedPipelineUSDZeroShares.selector);
+        sPlUsd.mint(0, user);
+    }
+
     function test_setMinter() public {
         address newMinter = makeAddr("newMinter");
 
@@ -454,6 +534,12 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         vm.prank(user);
         vm.expectRevert(StakedPipelineUSD.StakedPipelineUSDCarveOutBlock.selector);
         sPlUsd.redeem(UNIT, user, user);
+    }
+
+    function _redeemAll(address lp) private {
+        uint256 shares = sPlUsd.balanceOf(lp);
+        vm.prank(lp);
+        sPlUsd.redeem(shares, lp, lp);
     }
 
     function _vest(uint256 amount) private {

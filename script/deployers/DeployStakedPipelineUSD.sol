@@ -18,11 +18,12 @@ contract DeployStakedPipelineUSD is BaseDeployer {
     function _deployUpgradeable() internal override returns (address) {
         (address pipelineUSD,) = readUpgradeable("PipelineUSD");
         address authority = readPlain("AccessManager");
+        uint8 decimalsOffset = uint8(uint256(valueOf("StakedPipelineUSD__DecimalsOffset", false)));
 
         Options memory opts;
         return Upgrades.deployUUPSProxy(
             "StakedPipelineUSD.sol",
-            abi.encodeCall(StakedPipelineUSD.initialize, (IERC20(pipelineUSD), authority)),
+            abi.encodeCall(StakedPipelineUSD.initialize, (IERC20(pipelineUSD), authority, decimalsOffset)),
             opts
         );
     }

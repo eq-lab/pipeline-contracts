@@ -11,4 +11,6 @@ interface IPocket {
     function burn(uint256 loanId, uint256 amount) external returns (uint256 burned, uint256 covered);
 
     function cover(uint256 amount) external returns (uint256 covered);
+
+    function hasHolders(uint256 loanId) external view returns (bool);
 }

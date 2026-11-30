@@ -11,6 +11,7 @@ import {PipelineTestSetUp} from "./PipelineTestSetUp.t.sol";
 
 contract PocketTest is PipelineTestSetUp {
     uint256 constant LOAN = 3;
+    uint256 constant SHARE_UNIT = 1e6;
 
     uint256 stakers;
 
@@ -30,13 +31,13 @@ contract PocketTest is PipelineTestSetUp {
         _stake(400);
 
         vm.expectEmit(address(pocket));
-        emit PocketUpgradeable.PocketOpened(LOAN, 500, 200, 1_000);
+        emit PocketUpgradeable.PocketOpened(LOAN, 500, 200, 1_000 * SHARE_UNIT);
 
         assertEq(_default(500), 500);
 
         PocketUpgradeable.PocketData memory pocketData = pocket.pocket(LOAN);
         assertEq(pocketData.snapshotBlock, 200);
-        assertEq(pocketData.supplyAtSnapshot, 1_000);
+        assertEq(pocketData.supplyAtSnapshot, 1_000 * SHARE_UNIT);
         assertEq(pocketData.held, 500);
         assertEq(sPlUsd.totalAssets(), 500);
         _assertBacked();
@@ -240,16 +241,69 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(_claim(a), 200);
     }
 
-    function test_emptySnapshotPaysNothing() public {
-        assertEq(_default(500), 0);
-        _recover(0, 50);
+    function test_aPocketOpenedWithNoSharesHasNoHolders() public {
+        address lp = _stake(1_000);
+        _redeemAll(lp);
+        assertEq(_default(1_000), 0);
+
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(LOAN);
+        assertEq(pocketData.supplyAtSnapshot, 0);
+        assertEq(pocketData.held, 0);
+        assertFalse(pocket.hasHolders(LOAN));
+
+        bytes memory noHolders = abi.encodeWithSelector(PocketUpgradeable.PocketNoHolders.selector, LOAN);
+        vm.prank(address(minter));
+        vm.expectRevert(noHolders);
+        pocket.release(LOAN, 1_000, 100);
+        vm.prank(address(minter));
+        vm.expectRevert(noHolders);
+        pocket.release(LOAN, 1_000, 0);
+
+        vm.prank(address(loanRegistry));
+        (uint256 burned, uint256 covered) = pocket.burn(LOAN, 1_000);
+        assertEq(burned, 0);
+        assertEq(covered, 0);
+        _assertBacked();
+    }
+
+    function test_aPocketWithNoSharesCannotBeGivenPlUsd() public {
+        vm.prank(address(sPlUsd));
+        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketNoHolders.selector, LOAN));
+        pocket.open(LOAN, 1, 200, 0);
+
+        vm.prank(address(sPlUsd));
+        pocket.open(LOAN, 0, 200, 0);
+        assertFalse(pocket.hasHolders(LOAN));
+    }
+
+    function test_aRedefaultReplacesAPocketWithNoHolders() public {
+        address lp = _stake(1_000);
+        _redeemAll(lp);
+        assertEq(_defaultAt(LOAN, 1_000, 200), 0);
 
         vm.roll(201);
-        address lp = _stake(1_000);
+        address b = _stake(1_000);
+        assertEq(_defaultAt(LOAN, 1_000, 300), 1_000);
 
-        assertEq(pocket.pocket(LOAN).supplyAtSnapshot, 0);
-        assertEq(pocket.claimable(LOAN, lp), 0);
-        assertEq(_claim(lp), 0);
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(LOAN);
+        assertEq(pocketData.snapshotBlock, 300);
+        assertEq(pocketData.supplyAtSnapshot, 1_000 * SHARE_UNIT);
+        assertEq(pocketData.held, 1_000);
+        assertTrue(pocket.hasHolders(LOAN));
+        assertEq(pocket.holding()[0], LOAN);
+
+        assertEq(_recover(1_000, 10), 1_000);
+        assertEq(_claim(b), 1_010);
+        _assertBacked();
+    }
+
+    function test_aPocketWithSharesHasHolders() public {
+        _stake(1_000);
+        _default(500);
+        assertTrue(pocket.hasHolders(LOAN));
+
+        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketNotOpened.selector, LOAN + 1));
+        pocket.hasHolders(LOAN + 1);
     }
 
     function test_aLossTheVaultCannotTakeIsBurnedFromThePockets() public {
@@ -417,6 +471,12 @@ contract PocketTest is PipelineTestSetUp {
         vm.roll(200);
         vm.prank(address(loanRegistry));
         return sPlUsd.carveOut(LOAN, amount);
+    }
+
+    function _redeemAll(address lp) private {
+        uint256 shares = sPlUsd.balanceOf(lp);
+        vm.prank(lp);
+        sPlUsd.redeem(shares, lp, lp);
     }
 
     function _defaultAt(uint256 loanId, uint256 amount, uint256 blockNumber) private returns (uint256 moved) {
