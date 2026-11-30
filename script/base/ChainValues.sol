@@ -60,6 +60,8 @@ contract ChainValues {
         values[HOODI_CHAIN_ID]["LoanRegistry__MaxFeeBps"] = bytes32(uint256(5000));
         values[HOODI_CHAIN_ID]["LoanRegistry__MaxResidual"] = bytes32(uint256(100000000));
 
+        values[HOODI_CHAIN_ID]["StakedPipelineUSD__DecimalsOffset"] = bytes32(uint256(6));
+
         values[HOODI_CHAIN_ID]["WithdrawalQueue__TokenHolderMCP"] =
             bytes32(uint256(uint160(0x0D5367AcD773339653858E73C2023199485FDe6c)));
         values[HOODI_CHAIN_ID]["WithdrawalQueue__Verifier"] =
@@ -147,6 +149,8 @@ contract ChainValues {
             bytes32(uint256(uint160(0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65)));
         values[ANVIL_CHAIN_ID]["LoanRegistry__MaxFeeBps"] = bytes32(uint256(2_000));
         values[ANVIL_CHAIN_ID]["LoanRegistry__MaxResidual"] = bytes32(uint256(1_000_000));
+
+        values[ANVIL_CHAIN_ID]["StakedPipelineUSD__DecimalsOffset"] = bytes32(uint256(6));
 
         // =========== MinterConfig ===========
         values[ANVIL_CHAIN_ID]["Minter__RateLimit__TxLimit"] = bytes32(uint256(5_000_000_000_000));

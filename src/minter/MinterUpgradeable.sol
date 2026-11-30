@@ -76,7 +76,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         uint256 feeShares;
         uint256 fees;
         uint256 released;
-        bool carvedOut;
+        bool toPocket;
         uint64 yieldEpoch;
         uint64 feeUnlocksAt;
     }
@@ -324,12 +324,12 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         if (interest + fees != 0) _applyRateLimits(interest + fees);
         $.bankCash += cash;
 
-        bool carvedOut;
-        (repaymentId, carvedOut) = $.loanRegistry.recordPayment(loanId, repaymentData);
+        bool toPocket;
+        (repaymentId, toPocket) = $.loanRegistry.recordPayment(loanId, repaymentData);
 
         uint256 released;
         uint64 yieldEpoch;
-        if (carvedOut) {
+        if (toPocket) {
             IPocket _pocket = $.pocket;
             if (interest != 0) _mintPlUsd($, address(_pocket), interest);
             released = _pocket.release(loanId, repaymentData.seniorPrincipalRepaid, interest);
@@ -349,7 +349,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
             feeShares: 0,
             fees: fees,
             released: released,
-            carvedOut: carvedOut,
+            toPocket: toPocket,
             yieldEpoch: yieldEpoch,
             feeUnlocksAt: feeUnlocksAt
         });
@@ -372,7 +372,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
             _unbookFee($, record, fees);
         }
 
-        if (record.carvedOut) {
+        if (record.toPocket) {
             $.pocket.unrelease(loanId, record.released, interest);
         } else if (interest != 0) {
             _absorb($, _unbookYield($, interest, record.yieldEpoch));

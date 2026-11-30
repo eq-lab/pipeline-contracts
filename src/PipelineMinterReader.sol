@@ -125,7 +125,7 @@ contract PipelineMinterReader {
             feeShares: _read(slot),
             fees: _read(slot.offset(1)),
             released: _read(slot.offset(2)),
-            carvedOut: uint8(word) != 0,
+            toPocket: uint8(word) != 0,
             yieldEpoch: uint64(word >> 8),
             feeUnlocksAt: uint64(word >> 72)
         });

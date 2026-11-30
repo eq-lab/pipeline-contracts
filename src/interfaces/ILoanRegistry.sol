@@ -84,7 +84,7 @@ interface ILoanRegistry {
 
     function recordPayment(uint256 loanId, RepaymentData calldata repayment)
         external
-        returns (uint256 repaymentId, bool carvedOut);
+        returns (uint256 repaymentId, bool toPocket);
 
     function unrecordPayment(uint256 loanId, uint256 repaymentId) external returns (uint256 principal, uint256 interest);
 

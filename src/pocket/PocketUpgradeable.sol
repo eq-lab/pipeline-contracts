@@ -35,6 +35,7 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
     error PocketNotOpened(uint256 loanId);
     error PocketAlreadyClaimed(uint256 loanId);
     error PocketExceedsReleased(uint256 loanId, uint256 amount, uint256 releasedTotal);
+    error PocketNoHolders(uint256 loanId);
 
     /// @custom:storage-location erc7201:pipeline.storage.Pocket
     struct PocketStorage {
@@ -92,6 +93,10 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         return _openedPocket($, loanId);
     }
 
+    function hasHolders(uint256 loanId) external view returns (bool) {
+        return _openedPocket(_getPocketStorage(), loanId).supplyAtSnapshot != 0;
+    }
+
     function holding() external view returns (uint256[] memory) {
         return _getPocketStorage().holding.values();
     }
@@ -107,7 +112,8 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
     function _open(uint256 loanId, uint256 amount, uint256 snapshotBlock, uint256 supplyAtSnapshot) internal {
         PocketStorage storage $ = _getPocketStorage();
         PocketData storage pocketData = $.pockets[loanId];
-        if (pocketData.snapshotBlock != 0) revert PocketAlreadyOpened(loanId);
+        if (pocketData.supplyAtSnapshot != 0) revert PocketAlreadyOpened(loanId);
+        if (supplyAtSnapshot == 0 && amount != 0) revert PocketNoHolders(loanId);
 
         pocketData.snapshotBlock = snapshotBlock;
         pocketData.supplyAtSnapshot = supplyAtSnapshot;
@@ -119,6 +125,7 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
     function _release(uint256 loanId, uint256 principal, uint256 interest) internal returns (uint256 released) {
         PocketStorage storage $ = _getPocketStorage();
         PocketData storage pocketData = _openedPocket($, loanId);
+        if (pocketData.supplyAtSnapshot == 0) revert PocketNoHolders(loanId);
 
         uint256 held = pocketData.held;
         released = Math.min(principal, held);

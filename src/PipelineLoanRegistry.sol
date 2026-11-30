@@ -48,7 +48,7 @@ contract PipelineLoanRegistry is UUPSUpgradeable, AccessManagedUpgradeable, Loan
     function recordPayment(uint256 loanId, RepaymentData calldata repayment)
         external
         restricted
-        returns (uint256 repaymentId, bool carvedOut)
+        returns (uint256 repaymentId, bool toPocket)
     {
         return _recordPayment(loanId, repayment);
     }
