@@ -24,15 +24,16 @@ contract SetupSecurityRegistryRoles is Script, Deployments {
         (address securityRegistry,) = readUpgradeable("PipelineSecurityRegistry");
         (address recordNft,) = readUpgradeable("PipelineSecurityRecordNft");
 
-        bytes4[] memory agentSelectors = new bytes4[](8);
+        bytes4[] memory agentSelectors = new bytes4[](9);
         agentSelectors[0] = SecurityRegistryUpgradeable.register.selector;
         agentSelectors[1] = SecurityRegistryUpgradeable.perfect.selector;
         agentSelectors[2] = SecurityRegistryUpgradeable.handover.selector;
         agentSelectors[3] = SecurityRegistryUpgradeable.attest.selector;
         agentSelectors[4] = SecurityRegistryUpgradeable.release.selector;
-        agentSelectors[5] = SecurityRegistryUpgradeable.reportMandateBreach.selector;
-        agentSelectors[6] = SecurityRegistryUpgradeable.startEnforcement.selector;
-        agentSelectors[7] = SecurityRegistryUpgradeable.markEnforced.selector;
+        agentSelectors[5] = SecurityRegistryUpgradeable.payDown.selector;
+        agentSelectors[6] = SecurityRegistryUpgradeable.reportMandateBreach.selector;
+        agentSelectors[7] = SecurityRegistryUpgradeable.startEnforcement.selector;
+        agentSelectors[8] = SecurityRegistryUpgradeable.markEnforced.selector;
 
         bytes4[] memory agentNftSelectors = new bytes4[](1);
         agentNftSelectors[0] = PipelineSecurityRecordNft.addDoc.selector;

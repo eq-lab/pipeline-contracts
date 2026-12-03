@@ -187,15 +187,16 @@ contract PipelineTestSetUp is Test {
 
         uint64 roleId = uint64(bytes8(keccak256("SECURITY_AGENT")));
 
-        bytes4[] memory selectors = new bytes4[](8);
+        bytes4[] memory selectors = new bytes4[](9);
         selectors[0] = SecurityRegistryUpgradeable.register.selector;
         selectors[1] = SecurityRegistryUpgradeable.perfect.selector;
         selectors[2] = SecurityRegistryUpgradeable.handover.selector;
         selectors[3] = SecurityRegistryUpgradeable.attest.selector;
         selectors[4] = SecurityRegistryUpgradeable.release.selector;
-        selectors[5] = SecurityRegistryUpgradeable.reportMandateBreach.selector;
-        selectors[6] = SecurityRegistryUpgradeable.startEnforcement.selector;
-        selectors[7] = SecurityRegistryUpgradeable.markEnforced.selector;
+        selectors[5] = SecurityRegistryUpgradeable.payDown.selector;
+        selectors[6] = SecurityRegistryUpgradeable.reportMandateBreach.selector;
+        selectors[7] = SecurityRegistryUpgradeable.startEnforcement.selector;
+        selectors[8] = SecurityRegistryUpgradeable.markEnforced.selector;
 
         vm.startPrank(admin);
         authority.grantRole(roleId, securityAgent, 0);

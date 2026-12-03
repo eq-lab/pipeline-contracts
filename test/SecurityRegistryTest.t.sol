@@ -298,11 +298,11 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 lotId = securityRegistry.record(blId).lotId;
         uint256 warehouse = _register(loanId, lotId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 10_000));
         uint256 cash = _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 3_000_000));
-        assertEq(securityRegistry.collateralValue(loanId), 13_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 13_000_000 * UNIT);
 
         _setDefault(loanId);
         _startEnforcement(blId);
-        assertEq(securityRegistry.collateralValue(loanId), 3_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 3_000_000 * UNIT);
         assertEq(_marginCallAt(loanId), START);
         _expectPerfectRevert(warehouse, SecurityRegistryUpgradeable.SecurityRegistryLotEnforcementStarted.selector);
         _expectHandoverRevert(blId, warehouse, SecurityRegistryUpgradeable.SecurityRegistryWrongRecordStatus.selector);
@@ -322,7 +322,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _perfect(insurance);
         _release(warehouse);
         _release(late);
-        assertEq(securityRegistry.collateralValue(loanId), 3_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 3_000_000 * UNIT);
         assertEq(_marginCallAt(loanId), START);
     }
 
@@ -434,14 +434,14 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         PipelineSecurityRegistryReader.RecordView[] memory open = securityRegistryReader.records(loanId);
         assertEq(open.length, 1);
         assertEq(abi.encode(open[0].record), abi.encode(to));
-        assertEq(securityRegistry.collateralValue(loanId), 9_984_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 9_984_000 * UNIT);
 
         uint256 receivable =
             _register(loanId, lotId, _usdRecord(ISecurityRegistry.Protection.AssignedReceivable, 10_500_000));
         _handover(warehouse, receivable);
 
         assertEq(securityRegistry.record(receivable).mark.benchmark, bytes32("PAR"));
-        assertEq(securityRegistry.collateralValue(loanId), 10_500_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_500_000 * UNIT);
     }
 
     function test_handoverCarriesTheMarkOnlyForTheSameCommodity() public {
@@ -458,7 +458,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         ISecurityRegistry.Record memory to = securityRegistry.record(warehouse);
         assertFalse(to.hasMark);
         assertEq(to.mark.valuePerUnit, 0);
-        assertEq(securityRegistry.collateralValue(loanId), 0);
+        assertEq(securityRegistryReader.collateralValue(loanId), 0);
     }
 
     function test_handoverRejections() public {
@@ -681,6 +681,8 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         securityRegistry.release(recordId, _h(10));
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        securityRegistry.payDown(recordId, 0, _h(15));
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         securityRegistry.reportMandateBreach(loanId, _h(15));
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         securityRegistry.startEnforcement(recordId);
@@ -705,6 +707,134 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         vm.prank(pauser);
         securityRegistry.unpause();
         assertFalse(securityRegistry.paused());
+    }
+
+    function test_payDownLowersAUsdFaceAndClosesItAtZero() public {
+        uint256 loanId = _loanWithTerms();
+        address holder = loanRegistry.ownerOf(loanId);
+        uint256 blId = _active(loanId, _bl(10_000));
+        _revalue(blId, 10_000);
+        uint256 cash = _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 1_000_000));
+        assertEq(securityRegistryReader.collateralValue(loanId), 11_000_000 * UNIT);
+
+        vm.expectEmit(address(securityRegistry));
+        emit SecurityRegistryUpgradeable.RecordPaidDown(loanId, cash, 1_000_000 * UNIT, 400_000 * UNIT, _h(15));
+
+        _payDown(cash, 400_000);
+
+        ISecurityRegistry.Record memory recordData = securityRegistry.record(cash);
+        assertEq(uint8(recordData.status), uint8(ISecurityRegistry.RecordStatus.Active));
+        assertEq(recordData.referenceQuantity, 400_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_400_000 * UNIT);
+
+        vm.expectEmit(address(securityRegistry));
+        emit SecurityRegistryUpgradeable.RecordPaidDown(loanId, cash, 400_000 * UNIT, 0, _h(15));
+        _expectBurn(holder, cash);
+        vm.expectEmit(address(securityRegistry));
+        emit SecurityRegistryUpgradeable.RecordReleased(loanId, cash, _h(15), false);
+
+        _payDown(cash, 0);
+
+        recordData = securityRegistry.record(cash);
+        assertEq(uint8(recordData.status), uint8(ISecurityRegistry.RecordStatus.Released));
+        assertEq(recordData.referenceQuantity, 0);
+        assertEq(securityRegistry.recordIds(loanId), _ids(blId));
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
+    }
+
+    function test_payDownRejections() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 blId = _active(loanId, _bl(10_000));
+        uint256 lotId = securityRegistry.record(blId).lotId;
+        uint256 receivable = _active(loanId, _usdRecord(ISecurityRegistry.Protection.AssignedReceivable, 1_000_000));
+        uint256 pending = _register(loanId, 0, _usdRecord(ISecurityRegistry.Protection.CashCover, 1_000_000));
+        uint256 insurance =
+            _register(loanId, lotId, _usdRecord(ISecurityRegistry.Protection.InsuranceLossPayee, 1_000_000));
+        _perfect(insurance);
+        uint256 pendingBl = _register(loanId, 0, _bl(10));
+
+        _expectPayDownRevert(99, 0, SecurityRegistryUpgradeable.SecurityRegistryNonExistentRecord.selector);
+        _expectPayDownRevert(blId, 0, SecurityRegistryUpgradeable.SecurityRegistryNotUsdRecord.selector);
+        _expectPayDownRevert(pendingBl, 0, SecurityRegistryUpgradeable.SecurityRegistryNotUsdRecord.selector);
+        _expectPayDownRevert(insurance, 0, SecurityRegistryUpgradeable.SecurityRegistryNotCounting.selector);
+        _expectPayDownRevert(pending, 0, SecurityRegistryUpgradeable.SecurityRegistryWrongRecordStatus.selector);
+        _expectPayDownRevert(
+            receivable, 1_000_000 * UNIT, SecurityRegistryUpgradeable.SecurityRegistryInvalidQuantity.selector
+        );
+        _expectPayDownRevert(
+            receivable, 1_000_001 * UNIT, SecurityRegistryUpgradeable.SecurityRegistryInvalidQuantity.selector
+        );
+
+        _payDown(receivable, 600_000);
+        _expectPayDownRevert(
+            receivable, 600_000 * UNIT, SecurityRegistryUpgradeable.SecurityRegistryInvalidQuantity.selector
+        );
+        _payDown(receivable, 0);
+        _expectPayDownRevert(receivable, 0, SecurityRegistryUpgradeable.SecurityRegistryWrongRecordStatus.selector);
+    }
+
+    function test_payingDownTheReceivableFirstKeepsTheCallAndItsDeadline() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 receivable = _active(loanId, _usdRecord(ISecurityRegistry.Protection.AssignedReceivable, 6_500_000));
+        assertEq(_marginCallAt(loanId), START);
+        assertEq(_defaultBreachAt(loanId), START);
+
+        vm.warp(START + DAY);
+        _payDown(receivable, 5_650_000);
+        _repay(loanId, 850_000 * UNIT);
+        securityRegistry.checkCoverage(loanId);
+
+        PipelineSecurityRegistryReader.CoverageDetail memory detail = securityRegistryReader.coverageDetail(loanId);
+        assertEq(detail.value, 5_650_000 * UNIT);
+        assertEq(detail.debt, 5_150_000 * UNIT);
+        assertEq(detail.ltvBps, 9_116);
+        assertEq(detail.marginCallAt, START);
+        assertEq(detail.cureBy, START + 7 * DAY);
+        assertEq(_defaultBreachAt(loanId), START);
+    }
+
+    function test_payingDownSpentCashFirstKeepsTheGoodsReleaseHonest() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 blA = _active(loanId, _bl(5_000));
+        uint256 blB = _active(loanId, _bl(2_000));
+        _revalue(blA, 10_000);
+        _revalue(blB, 10_000);
+        uint256 cash = _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 1_200_000));
+        assertEq(securityRegistryReader.coverageDetail(loanId).ltvBps, 7_318);
+        assertEq(_marginCallAt(loanId), 0);
+
+        _payDown(cash, 0);
+        assertEq(_marginCallAt(loanId), START);
+        _repay(loanId, 1_200_000 * UNIT);
+        securityRegistry.checkCoverage(loanId);
+        assertEq(_marginCallAt(loanId), 0);
+        assertEq(securityRegistryReader.coverageDetail(loanId).ltvBps, 6_858);
+
+        vm.prank(securityAgent);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryLtvTooHigh.selector);
+        securityRegistry.release(blB, _h(10));
+    }
+
+    function test_payDownRetiresSpentCashThatReleaseCannot() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 goods = _active(loanId, _bl(5_000));
+        _revalue(goods, 10_000);
+        uint256 cash = _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 1_200_000));
+        assertEq(_marginCallAt(loanId), START);
+
+        _repay(loanId, 1_200_000 * UNIT);
+
+        vm.prank(securityAgent);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryLtvTooHigh.selector);
+        securityRegistry.release(cash, _h(10));
+
+        _payDown(cash, 0);
+
+        PipelineSecurityRegistryReader.CoverageDetail memory detail = securityRegistryReader.coverageDetail(loanId);
+        assertEq(detail.value, 5_000_000 * UNIT);
+        assertEq(detail.ltvBps, 9_600);
+        assertEq(detail.marginCallAt, START);
+        assertEq(_defaultBreachAt(loanId), START);
     }
 
     function test_eachRecordIsASoulboundNftOfTheLoansHolder() public {
@@ -795,23 +925,23 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(_marginCallAt(loanId), 0);
 
         _revalue(blId, 10_000);
-        assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
-        assertEq(securityRegistry.coverage(loanId), 16_666);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
+        assertEq(securityRegistryReader.coverage(loanId), 16_666);
         assertEq(_expectedLtv(loanId, 10_000_000 * UNIT), 6_000);
 
         uint256 insurance =
             _register(loanId, lotId, _usdRecord(ISecurityRegistry.Protection.InsuranceLossPayee, 10_000_000));
         _perfect(insurance);
-        assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
 
         uint256 warehouse = _register(loanId, lotId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 9_984));
         _handover(blId, warehouse);
-        assertEq(securityRegistry.collateralValue(loanId), 9_984_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 9_984_000 * UNIT);
 
         uint256 receivable =
             _register(loanId, lotId, _usdRecord(ISecurityRegistry.Protection.AssignedReceivable, 10_500_000));
         _handover(warehouse, receivable);
-        assertEq(securityRegistry.collateralValue(loanId), 10_500_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_500_000 * UNIT);
 
         PipelineSecurityRegistryReader.RecordView[] memory active = securityRegistryReader.activeRecords(loanId);
         assertEq(active.length, 2);
@@ -822,7 +952,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _release(insurance);
         _release(receivable);
         assertEq(securityRegistryReader.records(loanId).length, 0);
-        assertEq(securityRegistry.collateralValue(loanId), 0);
+        assertEq(securityRegistryReader.collateralValue(loanId), 0);
         assertEq(_marginCallAt(loanId), 0);
     }
 
@@ -839,7 +969,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(detail.debt, 10_200_000 * UNIT);
         assertEq(detail.ltvBps, 8_160);
         assertEq(detail.coverageBps, 12_254);
-        assertEq(securityRegistry.coverage(loanId), 12_254);
+        assertEq(securityRegistryReader.coverage(loanId), 12_254);
         assertEq(detail.marginCallAt, 0);
     }
 
@@ -1010,23 +1140,23 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _active(loanId, _usdRecord(ISecurityRegistry.Protection.InsuranceLossPayee, 10_000_000));
         _revalue(first, 10_000);
         _revalue(second, 10_000);
-        assertEq(securityRegistry.collateralValue(loanId), 16_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 16_000_000 * UNIT);
 
         _setDefault(loanId);
         _startEnforcement(first);
-        assertEq(securityRegistry.collateralValue(loanId), 11_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 11_000_000 * UNIT);
 
         _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 1_000_000));
-        assertEq(securityRegistry.collateralValue(loanId), 12_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 12_000_000 * UNIT);
     }
 
     function test_coverageIsMaxWithoutDebt() public {
         uint256 loanId = _drawLoan(false);
         _setTerms(loanId, _copperTerms());
-        assertEq(securityRegistry.coverage(loanId), type(uint32).max);
+        assertEq(securityRegistryReader.coverage(loanId), type(uint32).max);
 
         _active(loanId, _bl(10));
-        assertEq(securityRegistry.coverage(loanId), type(uint32).max);
+        assertEq(securityRegistryReader.coverage(loanId), type(uint32).max);
         assertEq(_marginCallAt(loanId), 0);
     }
 
@@ -1044,7 +1174,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
 
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         securityRegistry.checkCoverage(loanId);
-        assertEq(securityRegistry.coverage(loanId), 0);
+        assertEq(securityRegistryReader.coverage(loanId), 0);
     }
 
     function test_setTermsKeepsTheContractsMarginCallAndBreach() public {
@@ -1124,7 +1254,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         emit SecurityRegistryUpgradeable.Revalued(loanId, recordId, 10_000 * UNIT, LME, _h(11));
 
         _revalue(recordId, 10_000);
-        assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
 
         ISecurityRegistry.Mark memory mark = securityRegistry.record(recordId).mark;
         assertEq(mark.valuePerUnit, 10_000 * UNIT);
@@ -1133,7 +1263,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(mark.reportHash, _h(11));
 
         _revalue(recordId, 0);
-        assertEq(securityRegistry.collateralValue(loanId), 0);
+        assertEq(securityRegistryReader.collateralValue(loanId), 0);
 
         vm.prank(securityValuer);
         vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryNonExistentRecord.selector);
@@ -1142,7 +1272,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 cash = _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 1_000_000));
         _revalue(cash, 2);
         assertEq(securityRegistry.record(cash).mark.valuePerUnit, 2 * UNIT);
-        assertEq(securityRegistry.collateralValue(loanId), 1_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 1_000_000 * UNIT);
     }
 
     function test_markAgeCoversTheCountedGoodsRecords() public {
@@ -1204,7 +1334,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         loanRegistry.disburse(loanId, SENIOR);
         _perfect(blId);
         _revalue(blId, 10_000);
-        assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
 
         vm.expectEmit(address(securityRecordNft));
         emit PipelineSecurityRecordNft.InspectionRecorded(
@@ -1213,11 +1343,11 @@ contract SecurityRegistryTest is PipelineTestSetUp {
 
         uint256 discharge = _inspect(blId, _certificate(ISecurityRecordNft.InspectionKind.DischargeSurvey, 9_984));
         assertEq(securityRegistry.record(blId).flaggedBy, 0);
-        assertEq(securityRegistry.collateralValue(loanId), 9_984_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 9_984_000 * UNIT);
 
         uint256 warehouse = _register(loanId, lotId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 9_984));
         _handover(blId, warehouse);
-        assertEq(securityRegistry.collateralValue(loanId), 9_984_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 9_984_000 * UNIT);
 
         ISecurityRecordNft.Inspection[] memory all = securityRecordNft.inspections(blId);
         assertEq(all.length, 2);
@@ -1324,7 +1454,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 empty = _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 0));
         assertEq(securityRegistry.record(recordId).flaggedBy, empty);
         _resolveFlag(recordId, empty, ISecurityRegistry.FlagOutcome.TopUpRequired);
-        assertEq(securityRegistry.collateralValue(loanId), 0);
+        assertEq(securityRegistryReader.collateralValue(loanId), 0);
 
         uint256 stillEmpty = _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 0));
         assertEq(securityRecordNft.inspection(stillEmpty).variancePreviousBps, 0);
@@ -1335,7 +1465,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(inspection.varianceReferenceBps, 0);
         assertEq(inspection.variancePreviousBps, type(int32).max);
         assertEq(securityRegistry.record(recordId).flaggedBy, full);
-        assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
     }
 
     function test_aShortfallFlagsTheRecordAndCountsAtOnce() public {
@@ -1353,7 +1483,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
 
         uint256 count = _inspect(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_700));
         assertEq(securityRegistry.record(warehouse).flaggedBy, count);
-        assertEq(securityRegistry.collateralValue(loanId), 9_700_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 9_700_000 * UNIT);
 
         uint256 receivable =
             _register(loanId, lotId, _usdRecord(ISecurityRegistry.Protection.AssignedReceivable, 10_500_000));
@@ -1394,7 +1524,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(inspection.variancePreviousBps, 0);
         assertEq(inspection.varianceGradeBps, -49);
         assertEq(securityRegistry.record(recordId).flaggedBy, 0);
-        assertEq(securityRegistry.collateralValue(loanId), 9_990_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 9_990_000 * UNIT);
 
         uint256 next = _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_990));
         assertEq(securityRecordNft.inspection(next).variancePreviousBps, 0);
@@ -1402,7 +1532,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 lowGrade = _inspect(recordId, _assay(98_000_000));
         assertEq(securityRecordNft.inspection(lowGrade).varianceGradeBps, -199);
         assertEq(securityRegistry.record(recordId).flaggedBy, lowGrade);
-        assertEq(securityRegistry.collateralValue(loanId), 9_990_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 9_990_000 * UNIT);
 
         _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_990));
         assertEq(securityRegistry.record(recordId).flaggedBy, lowGrade);
@@ -1427,7 +1557,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
 
         _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_500));
         uint256 olderId = _inspect(recordId, older);
-        assertEq(securityRegistry.collateralValue(loanId), 9_500_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 9_500_000 * UNIT);
 
         ISecurityRecordNft.Inspection memory inspection = securityRecordNft.inspection(olderId);
         assertEq(inspection.varianceReferenceBps, -1_000);
@@ -1444,17 +1574,17 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _revalue(elsewhere, 10_000);
 
         uint256 survey = _inspect(blId, _certificate(ISecurityRecordNft.InspectionKind.DischargeSurvey, 9_000));
-        assertEq(securityRegistry.collateralValue(loanId), 19_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 19_000_000 * UNIT);
         _resolveFlag(blId, survey, ISecurityRegistry.FlagOutcome.TopUpRequired);
 
         uint256 warehouse = _register(loanId, lotId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 10_000));
         _handover(blId, warehouse);
-        assertEq(securityRegistry.collateralValue(loanId), 19_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 19_000_000 * UNIT);
 
         uint256 receivable =
             _register(loanId, lotId, _usdRecord(ISecurityRegistry.Protection.AssignedReceivable, 10_500_000));
         _handover(warehouse, receivable);
-        assertEq(securityRegistry.collateralValue(loanId), 20_500_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 20_500_000 * UNIT);
     }
 
     function test_aShortfallCanOpenAMarginCallAndBlockARelease() public {
@@ -1504,7 +1634,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 empty = _inspect(blId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 0));
         _resolveFlag(blId, empty, ISecurityRegistry.FlagOutcome.TopUpRequired);
         assertEq(securityRegistry.record(blId).flaggedBy, 0);
-        assertEq(securityRegistry.collateralValue(loanId), 0);
+        assertEq(securityRegistryReader.collateralValue(loanId), 0);
 
         uint256 lotId = securityRegistry.record(blId).lotId;
 
@@ -1527,7 +1657,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(flagged, _ids(warehouse, blId));
         assertEq(securityRegistry.record(blId).flaggedBy, found);
         assertEq(securityRegistry.record(warehouse).flaggedBy, found);
-        assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
         _expectHandoverRevert(blId, warehouse, SecurityRegistryUpgradeable.SecurityRegistryFlagged.selector);
 
         _resolveFlag(blId, found, ISecurityRegistry.FlagOutcome.Accepted);
@@ -1582,7 +1712,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         ISecurityRegistry.Record memory recordData = securityRegistry.record(receivable);
         assertEq(recordData.flaggedBy, 0);
         assertEq(recordData.referenceQuantity, 10_500_000 * UNIT);
-        assertEq(securityRegistry.collateralValue(loanId), 10_500_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_500_000 * UNIT);
     }
 
     function test_onlyTheLotsLatestCountFlagsTheCountedPaper() public {
@@ -1597,7 +1727,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 olderId = _inspect(warehouse, older);
         assertEq(securityRegistry.record(warehouse).flaggedBy, olderId);
         assertEq(securityRegistry.record(blId).flaggedBy, 0);
-        assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
 
         uint256 assay = _inspect(warehouse, _assay(98_000_000));
         assertEq(securityRegistry.record(warehouse).flaggedBy, assay);
@@ -1620,7 +1750,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
     function test_acceptingAFlagUpdatesTheReference() public {
         uint256 loanId = _loanWithTerms();
         (uint256 recordId, uint256 inspectionId) = _flaggedRecord(loanId, 9_000);
-        assertEq(securityRegistry.collateralValue(loanId), 7_200_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 7_200_000 * UNIT);
 
         vm.expectEmit(address(securityRegistry));
         emit SecurityRegistryUpgradeable.FlagResolved(
@@ -1633,7 +1763,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(recordData.flaggedBy, 0);
         assertEq(recordData.referenceQuantity, 900 * UNIT);
         assertEq(recordData.referenceGrade, 99_990_000);
-        assertEq(securityRegistry.collateralValue(loanId), 7_200_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 7_200_000 * UNIT);
 
         uint256 next = _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_000));
         assertEq(securityRecordNft.inspection(next).varianceReferenceBps, 0);
@@ -1791,7 +1921,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         ISecurityRegistry.Record memory recordData = securityRegistry.record(recordId);
         assertEq(recordData.flaggedBy, later);
         assertEq(recordData.referenceQuantity, 1_000 * UNIT);
-        assertEq(securityRegistry.collateralValue(loanId), 8_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 8_000_000 * UNIT);
 
         vm.expectEmit(address(securityRegistry));
         emit SecurityRegistryUpgradeable.FlagResolved(
@@ -1858,7 +1988,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         ISecurityRegistry.Record memory recordData = securityRegistry.record(recordId);
         assertEq(recordData.flaggedBy, later);
         assertEq(recordData.referenceQuantity, 1_000 * UNIT);
-        assertEq(securityRegistry.collateralValue(loanId), 8_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 8_000_000 * UNIT);
         assertEq(authority.getSchedule(operationId), START + DAY);
 
         vm.prank(council);
@@ -2038,7 +2168,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(detail.cureBy, 0);
         assertEq(detail.defaultBreachAt, 0);
         assertFalse(detail.priceStale);
-        assertEq(detail.coverageBps, securityRegistry.coverage(loanId));
+        assertEq(detail.coverageBps, securityRegistryReader.coverage(loanId));
 
         assertEq(detail.records.length, 2);
         assertEq(detail.records[0].recordId, goods);
@@ -2278,10 +2408,23 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(abi.encode(recordView.details), abi.encode(securityRecordNft.details(goods)));
 
         PipelineSecurityRegistryReader.CoverageDetail memory detail = securityRegistryReader.coverageDetail(loanId);
-        assertEq(detail.value, securityRegistry.collateralValue(loanId));
-        assertEq(detail.coverageBps, securityRegistry.coverage(loanId));
+        assertEq(detail.value, securityRegistryReader.collateralValue(loanId));
+        assertEq(detail.coverageBps, securityRegistryReader.coverage(loanId));
         assertEq(detail.ltvBps, _expectedLtv(loanId, detail.value));
         assertEq(detail.records[0].countedQuantity, 950 * UNIT);
+
+        vm.recordLogs();
+        _revalue(goods, 6_200);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint32 registryLtvBps;
+        for (uint256 i; i < logs.length; ++i) {
+            if (
+                logs[i].emitter == address(securityRegistry)
+                    && logs[i].topics[0] == SecurityRegistryUpgradeable.MarginCall.selector
+            ) (registryLtvBps,,) = abi.decode(logs[i].data, (uint32, uint32, uint256));
+        }
+        assertNotEq(registryLtvBps, 0);
+        assertEq(securityRegistryReader.coverageDetail(loanId).ltvBps, registryLtvBps);
 
         vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryNonExistentRecord.selector);
         securityRegistryReader.record(99);
@@ -2446,6 +2589,17 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         securityRegistry.releaseWithConsent(recordId, _h(14));
     }
 
+    function _payDown(uint256 recordId, uint256 newFaceDollars) private {
+        vm.prank(securityAgent);
+        securityRegistry.payDown(recordId, newFaceDollars * UNIT, _h(15));
+    }
+
+    function _expectPayDownRevert(uint256 recordId, uint256 newQuantity, bytes4 selector) private {
+        vm.prank(securityAgent);
+        vm.expectRevert(selector);
+        securityRegistry.payDown(recordId, newQuantity, _h(15));
+    }
+
     function _startEnforcement(uint256 recordId) private {
         vm.prank(securityAgent);
         securityRegistry.startEnforcement(recordId);
@@ -2472,12 +2626,16 @@ contract SecurityRegistryTest is PipelineTestSetUp {
     }
 
     function _repayAll(uint256 loanId) private {
-        ILoanRegistry.LoanMoney memory money = loanRegistry.loanMoney(loanId);
+        _repay(loanId, loanRegistry.outstanding(loanId));
+    }
+
+    function _repay(uint256 loanId, uint256 principal) private {
+        uint256 interest = loanRegistry.loanMoney(loanId).accruedInterest;
 
         ILoanRegistry.RepaymentData memory repayment;
-        repayment.offtakerReceived = money.outstanding + money.accruedInterest;
-        repayment.seniorPrincipalRepaid = money.outstanding;
-        repayment.seniorInterest = money.accruedInterest;
+        repayment.offtakerReceived = principal + interest;
+        repayment.seniorPrincipalRepaid = principal;
+        repayment.seniorInterest = interest;
 
         vm.prank(address(minter));
         loanRegistry.recordPayment(loanId, repayment);
