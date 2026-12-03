@@ -16,6 +16,7 @@ import {RateLimiterUpgradeable} from "../src/depositManager/RateLimiterUpgradeab
 import {MinterUpgradeable} from "../src/minter/MinterUpgradeable.sol";
 import {YieldVesting} from "../src/minter/YieldVesting.sol";
 import {PocketUpgradeable} from "../src/pocket/PocketUpgradeable.sol";
+import {StakedPipelineUSD} from "../src/StakedPipelineUSD.sol";
 import {WhitelistAccessedUpgradeable} from "../src/whitelist/WhitelistAccessedUpgradeable.sol";
 
 import {PipelineTestSetUp} from "./PipelineTestSetUp.t.sol";
@@ -26,6 +27,7 @@ contract MinterTest is PipelineTestSetUp {
     uint256 constant YIELD_EPOCH = 30 days;
     uint256 constant FEE_DELAY = 14 days;
     uint256 constant SHARE_UNIT = 1e6;
+    uint256 constant UNIT = 1e6;
 
     uint256 lps;
 
@@ -422,6 +424,7 @@ contract MinterTest is PipelineTestSetUp {
 
     function test_repayCarvedOutLoan() public {
         uint256 loanId = _loanReadyToRepay();
+        address holder = _holderOutsideVault(10_000_000, 5);
         _carveOut(loanId);
 
         uint256 repaymentId = _repay(loanId, 3);
@@ -442,8 +445,13 @@ contract MinterTest is PipelineTestSetUp {
         _assertBacked();
 
         skip(FEE_DELAY);
+        vm.expectRevert(StakedPipelineUSD.StakedPipelineUSDVaultImpaired.selector);
         minter.stakeFee(loanId, repaymentId);
-        assertEq(plUsd.balanceOf(address(sPlUsd)), 6_000_000);
+
+        vm.prank(holder);
+        plUsd.transfer(address(sPlUsd), 10_000_000);
+        minter.stakeFee(loanId, repaymentId);
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 16_000_000);
         assertGt(sPlUsd.balanceOf(treasury), 0);
         assertEq(minterReader.pendingFees(), 0);
         _assertBacked();
@@ -1489,6 +1497,107 @@ contract MinterTest is PipelineTestSetUp {
         assertEq(minterReader.unabsorbedTotal(), 0);
     }
 
+    function test_aLossThatEmptiesTheVaultRefusesStakes() public {
+        (, address x, address c) = _emptiedByALoss();
+        bytes4 impaired = StakedPipelineUSD.StakedPipelineUSDVaultImpaired.selector;
+
+        assertEq(sPlUsd.maxDeposit(x), 0);
+        assertEq(sPlUsd.maxMint(x), 0);
+        vm.startPrank(x);
+        plUsd.approve(address(sPlUsd), UNIT);
+        vm.expectRevert(impaired);
+        sPlUsd.deposit(100, x);
+        vm.expectRevert(impaired);
+        sPlUsd.mintWithMax(SHARE_UNIT, UNIT, x);
+        vm.stopPrank();
+        vm.startPrank(c);
+        plUsd.approve(address(sPlUsd), 1_000 * UNIT);
+        vm.expectRevert(impaired);
+        sPlUsd.deposit(1_000 * UNIT, c);
+        vm.stopPrank();
+
+        address lp = _newLp();
+        vm.prank(mintCaller);
+        vm.expectRevert(impaired);
+        minter.recordWireIn(lp, UNIT, 0, _h(6));
+
+        uint256 id = _escrow(UNIT, 7);
+        vm.prank(minterOps);
+        vm.expectRevert(impaired);
+        minter.assignWireIn(id, lp);
+
+        vm.prank(c);
+        plUsd.transfer(address(sPlUsd), 10 * UNIT);
+        assertEq(sPlUsd.maxDeposit(lp), type(uint256).max);
+        vm.prank(minterOps);
+        minter.assignWireIn(id, lp);
+        _assertAbout(_worth(lp), UNIT);
+        _assertBacked();
+    }
+
+    function test_incomeVestingIntoAnEmptiedVaultReopensIt() public {
+        (address a, address x, address c) = _emptiedByALoss();
+        vm.roll(201);
+        vm.warp(12 * YIELD_EPOCH + 1_010);
+        _income(100 * UNIT, 6);
+
+        vm.roll(300);
+        vm.warp(13 * YIELD_EPOCH + 2 days);
+        assertEq(sPlUsd.maxDeposit(x), 0);
+        vm.startPrank(x);
+        plUsd.approve(address(sPlUsd), 100);
+        vm.expectRevert(StakedPipelineUSD.StakedPipelineUSDVaultImpaired.selector);
+        sPlUsd.deposit(100, x);
+        vm.stopPrank();
+
+        vm.roll(301);
+        vm.warp(13 * YIELD_EPOCH + 3 days + 60);
+        assertEq(sPlUsd.maxDeposit(c), type(uint256).max);
+        uint256 aAtReopen = _worth(a);
+        vm.startPrank(c);
+        plUsd.approve(address(sPlUsd), 1_000 * UNIT);
+        sPlUsd.deposit(1_000 * UNIT, c);
+        vm.stopPrank();
+
+        vm.roll(400);
+        vm.warp(14 * YIELD_EPOCH);
+        minter.releaseYield();
+        uint256 aShares = sPlUsd.balanceOf(a);
+        vm.prank(a);
+        uint256 aOut = sPlUsd.redeem(aShares, a, a);
+        uint256 cShares = sPlUsd.balanceOf(c);
+        vm.prank(c);
+        uint256 cOut = sPlUsd.redeem(cShares, c, c);
+
+        assertGe(aAtReopen, 10 * UNIT);
+        assertGe(aOut, aAtReopen);
+        assertLt(aOut, 109 * UNIT / 10);
+        _assertAbout(aOut + cOut, 1_100 * UNIT);
+        _assertBacked();
+    }
+
+    function test_aDefaultThatEmptiesTheVaultRefusesStakes() public {
+        _wireInLp(1_000 * UNIT, 1);
+        address c = _holderOutsideVault(1_000 * UNIT, 2);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 1_000 * UNIT, 3);
+        vm.roll(200);
+        skip(YEAR);
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.setDefault(loanId);
+        assertEq(sPlUsd.totalAssets(), 0);
+
+        vm.roll(201);
+        assertEq(sPlUsd.maxDeposit(c), 0);
+        vm.startPrank(c);
+        plUsd.approve(address(sPlUsd), 100);
+        vm.expectRevert(StakedPipelineUSD.StakedPipelineUSDVaultImpaired.selector);
+        sPlUsd.deposit(100, c);
+        vm.stopPrank();
+        _assertBacked();
+    }
+
     function _income(uint256 amount, uint256 refN) private {
         vm.prank(mintCaller);
         minter.recordIncome(amount, 0, _h(refN));
@@ -1511,6 +1620,32 @@ contract MinterTest is PipelineTestSetUp {
         sPlUsd.redeem(sPlUsd.balanceOf(lp), lp, lp);
         vm.stopPrank();
         assertEq(plUsd.balanceOf(lp), amount);
+    }
+
+    function _expense(uint256 amount, uint256 refN) private {
+        vm.prank(minterOps);
+        minter.recordExpense(amount, 0, _h(refN));
+    }
+
+    function _emptiedByALoss() private returns (address a, address x, address c) {
+        (a,) = _wireInLp(1_000 * UNIT, 1);
+        x = _holderOutsideVault(UNIT, 2);
+        c = _holderOutsideVault(1_000 * UNIT, 3);
+        vm.roll(200);
+        vm.warp(12 * YIELD_EPOCH + 1_000);
+        _expense(1_000 * UNIT, 5);
+        assertEq(sPlUsd.totalAssets(), 0);
+        assertGt(sPlUsd.balanceOf(a), 0);
+        assertEq(minterReader.unabsorbedTotal(), 0);
+    }
+
+    function _worth(address holder) private view returns (uint256) {
+        return sPlUsd.previewRedeem(sPlUsd.balanceOf(holder));
+    }
+
+    function _assertAbout(uint256 actual, uint256 expected) private pure {
+        assertLe(actual, expected);
+        assertLe(expected - actual, 1);
     }
 
     function _registerDeal(uint256 loanId) private {

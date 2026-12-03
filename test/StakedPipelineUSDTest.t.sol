@@ -667,11 +667,174 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         vm.stopPrank();
     }
 
+    function test_aLossThatEmptiesTheVaultRefusesEntries() public {
+        address lp = _afterLoss(1_000 * UNIT);
+        assertEq(sPlUsd.totalAssets(), 0);
+        assertGt(sPlUsd.balanceOf(lp), 0);
+        _assertEntriesRefused(user);
+
+        deal(address(plUsd), address(minter), 10 * UNIT, true);
+        vm.startPrank(address(minter));
+        plUsd.approve(address(sPlUsd), 10 * UNIT);
+        vm.expectRevert(StakedPipelineUSD.StakedPipelineUSDVaultImpaired.selector);
+        sPlUsd.deposit(10 * UNIT, user);
+        vm.stopPrank();
+    }
+
+    function test_aDefaultThatEmptiesTheVaultRefusesEntriesAfterItsBlock() public {
+        _stake(makeAddr("lp"), 1_000 * UNIT);
+        vm.roll(150);
+        vm.prank(address(loanRegistry));
+        assertEq(sPlUsd.carveOut(1, 1_000 * UNIT), 1_000 * UNIT);
+
+        vm.roll(151);
+        _assertEntriesRefused(user);
+    }
+
+    function test_theFloorIsOnePercentOfPar() public {
+        _afterLoss(990 * UNIT + 1);
+        assertEq(sPlUsd.totalAssets(), 10 * UNIT - 1);
+        _assertEntriesRefused(user);
+
+        deal(address(plUsd), address(sPlUsd), 10 * UNIT, true);
+        assertEq(sPlUsd.maxDeposit(user), type(uint256).max);
+        assertEq(sPlUsd.maxMint(user), type(uint256).max);
+
+        vm.startPrank(user);
+        plUsd.approve(address(sPlUsd), 990 * UNIT);
+        sPlUsd.deposit(990 * UNIT, user);
+        vm.stopPrank();
+        _assertRoundedDown(sPlUsd.convertToAssets(sPlUsd.balanceOf(user)), 990 * UNIT);
+        assertEq(sPlUsd.balanceOf(user) * 100 / sPlUsd.totalSupply(), 98);
+    }
+
+    function test_yieldTheEntryWouldReleaseCountsTowardsTheFloor() public {
+        _afterLoss(1_000 * UNIT);
+        uint256 epoch1 = (vm.getBlockTimestamp() / YIELD_EPOCH + 1) * YIELD_EPOCH;
+        vm.prank(mintCaller);
+        minter.recordIncome(20 * UNIT, 0, bytes32(uint256(1)));
+
+        vm.warp(epoch1 + YIELD_EPOCH / 2 - 1);
+        assertLt(minterReader.releasableYield(), 10 * UNIT);
+        _assertEntriesRefused(user);
+
+        vm.warp(epoch1 + YIELD_EPOCH / 2);
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 0);
+        assertEq(sPlUsd.maxDeposit(user), type(uint256).max);
+        assertEq(sPlUsd.maxMint(user), type(uint256).max);
+
+        vm.startPrank(user);
+        plUsd.approve(address(sPlUsd), 100 * UNIT);
+        sPlUsd.deposit(100 * UNIT, user);
+        vm.stopPrank();
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 110 * UNIT);
+    }
+
+    function test_exitsStayOpenWhileImpaired() public {
+        address a = makeAddr("a");
+        address b = makeAddr("b");
+        uint256 shares = _stake(a, 500 * UNIT);
+        _stake(b, 500 * UNIT);
+        vm.prank(address(minter));
+        sPlUsd.pull(995 * UNIT);
+        assertEq(sPlUsd.maxDeposit(a), 0);
+
+        vm.prank(a);
+        _assertRoundedDown(sPlUsd.redeem(shares, a, a), 5 * UNIT / 2);
+        uint256 max = sPlUsd.maxWithdraw(b);
+        _assertRoundedDown(max, 5 * UNIT / 2);
+        vm.prank(b);
+        sPlUsd.withdraw(max, b, b);
+    }
+
+    function test_anEmptyVaultWithNoSharesIsNotImpaired() public {
+        assertEq(sPlUsd.maxDeposit(user), type(uint256).max);
+        assertEq(sPlUsd.maxMint(user), type(uint256).max);
+        _stake(user, 100);
+    }
+
+    function test_theFloorAppliesFromOnePlUsdUnit() public {
+        _emptiedWithSupply(100 * SHARE_UNIT);
+        _assertEntriesRefused(user);
+
+        deal(address(plUsd), address(sPlUsd), 1, true);
+        assertEq(sPlUsd.maxDeposit(user), type(uint256).max);
+        _stake(user, 100);
+    }
+
+    function test_anEmptiedVaultWithAFloorUnderOneUnitStaysOpen() public {
+        _emptiedWithSupply(100 * SHARE_UNIT - 1);
+        assertEq(sPlUsd.maxDeposit(user), type(uint256).max);
+        assertEq(sPlUsd.maxMint(user), type(uint256).max);
+        _stake(user, 100);
+    }
+
+    function test_exitsBelowParThatLeaveAFewSharesAndNoPlUsdKeepItOpen() public {
+        address a = makeAddr("a");
+        address b = makeAddr("b");
+        _stake(a, 500 * UNIT);
+        uint256 bShares = _stake(b, 500 * UNIT);
+        vm.prank(address(minter));
+        sPlUsd.pull(500 * UNIT);
+        _redeemAll(a);
+        vm.prank(b);
+        sPlUsd.redeem(bShares - 1, b, b);
+        assertEq(sPlUsd.totalSupply(), 1);
+        assertEq(sPlUsd.totalAssets(), 0);
+
+        assertEq(sPlUsd.maxDeposit(b), type(uint256).max);
+        assertEq(sPlUsd.maxMint(b), type(uint256).max);
+        uint256 shares = _stake(user, 1_000 * UNIT);
+        _assertRoundedDown(sPlUsd.convertToAssets(shares), 1_000 * UNIT);
+    }
+
     function _bareVault() private returns (StakedPipelineUSD) {
         StakedPipelineUSD implementation = new StakedPipelineUSD();
         bytes memory data =
             abi.encodeCall(StakedPipelineUSD.initialize, (IERC20(address(plUsd)), address(authority), 6));
         return StakedPipelineUSD(address(new ERC1967Proxy(address(implementation), data)));
+    }
+
+    function _afterLoss(uint256 loss) private returns (address lp) {
+        lp = makeAddr("lp");
+        _stake(lp, 1_000 * UNIT);
+        vm.prank(address(minter));
+        sPlUsd.pull(loss);
+    }
+
+    function _emptiedWithSupply(uint256 supply) private {
+        address lp = makeAddr("lp");
+        vm.prank(whitelistAdmin);
+        whitelistRegistry.allow(lp);
+        deal(address(plUsd), lp, UNIT, true);
+
+        vm.startPrank(lp);
+        plUsd.approve(address(sPlUsd), UNIT);
+        sPlUsd.mint(supply, lp);
+        vm.stopPrank();
+
+        vm.prank(address(minter));
+        sPlUsd.pull(UNIT);
+        assertEq(sPlUsd.totalSupply(), supply);
+        assertEq(sPlUsd.totalAssets(), 0);
+    }
+
+    function _assertEntriesRefused(address who) private {
+        assertEq(sPlUsd.maxDeposit(who), 0);
+        assertEq(sPlUsd.maxMint(who), 0);
+
+        bytes4 impaired = StakedPipelineUSD.StakedPipelineUSDVaultImpaired.selector;
+        vm.startPrank(who);
+        vm.expectRevert(impaired);
+        sPlUsd.deposit(100, who);
+        vm.expectRevert(impaired);
+        sPlUsd.deposit(1_000 * UNIT, who);
+        vm.expectRevert(impaired);
+        sPlUsd.mint(UNIT * SHARE_UNIT, who);
+        vm.expectRevert(impaired);
+        sPlUsd.mintWithMax(UNIT * SHARE_UNIT, 2 * UNIT, who);
+        vm.stopPrank();
+        assertEq(sPlUsd.balanceOf(who), 0);
     }
 
     function _redeemAll(address lp) private {
