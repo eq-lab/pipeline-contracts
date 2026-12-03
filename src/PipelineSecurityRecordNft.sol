@@ -373,7 +373,7 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
     }
 
     function _varianceBps(uint256 found, uint256 base) private pure returns (int32) {
-        if (base == 0) return 0;
+        if (base == 0) return found == 0 ? int32(0) : type(int32).max;
 
         uint256 difference = found > base ? found - base : base - found;
         uint256 maxBps = uint256(uint32(type(int32).max));

@@ -1369,6 +1369,28 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(_varianceOf(loanId, type(uint256).max, 0), -10_000);
     }
 
+    function test_aCountAfterACountOfNothingIsComparedWithIt() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 recordId = _active(loanId, _bl(10_000));
+        _revalue(recordId, 10_000);
+
+        uint256 empty = _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 0));
+        assertEq(securityRegistry.record(recordId).flaggedBy, empty);
+        _resolveFlag(recordId, empty, ISecurityRegistry.FlagOutcome.TopUpRequired);
+        assertEq(securityRegistry.collateralValue(loanId), 0);
+
+        uint256 stillEmpty = _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 0));
+        assertEq(securityRecordNft.inspection(stillEmpty).variancePreviousBps, 0);
+        _resolveFlag(recordId, stillEmpty, ISecurityRegistry.FlagOutcome.TopUpRequired);
+
+        uint256 full = _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000));
+        ISecurityRecordNft.Inspection memory inspection = securityRecordNft.inspection(full);
+        assertEq(inspection.varianceReferenceBps, 0);
+        assertEq(inspection.variancePreviousBps, type(int32).max);
+        assertEq(securityRegistry.record(recordId).flaggedBy, full);
+        assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
+    }
+
     function test_aShortfallFlagsTheRecordAndCountsAtOnce() public {
         uint256 loanId = _loanWithTerms();
         uint256 warehouse = _active(loanId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 9_984));
@@ -1568,6 +1590,38 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _release(warehouse);
         assertEq(securityRegistry.record(blId).flaggedBy, survey);
         assertEq(securityRegistryReader.coverageDetail(loanId).flaggedValue, 6_000_000 * UNIT);
+    }
+
+    function test_goodsFoundAfterACountOfNothingBlockTheHandover() public {
+        uint256 loanId = _loanWithTerms();
+        (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
+
+        uint256 empty = _inspect(blId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 0));
+        _resolveFlag(blId, empty, ISecurityRegistry.FlagOutcome.TopUpRequired);
+        assertEq(securityRegistry.record(blId).flaggedBy, 0);
+        assertEq(securityRegistry.collateralValue(loanId), 0);
+
+        uint256 found = _enter(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000));
+
+        vm.expectEmit(address(securityRecordNft));
+        emit PipelineSecurityRecordNft.InspectionApproved(
+            loanId, warehouse, found, securityInspectionSecondOperator, 0, type(int32).max, 0, true
+        );
+        vm.expectEmit(address(securityRecordNft));
+        emit PipelineSecurityRecordNft.RecordFlagged(loanId, warehouse, found);
+        vm.expectEmit(address(securityRecordNft));
+        emit PipelineSecurityRecordNft.RecordFlagged(loanId, blId, found);
+
+        _approve(found);
+        assertEq(securityRegistry.record(blId).flaggedBy, found);
+        assertEq(securityRegistry.record(warehouse).flaggedBy, found);
+        assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
+        _expectHandoverRevert(blId, warehouse, SecurityRegistryUpgradeable.SecurityRegistryFlagged.selector);
+
+        _resolveFlag(blId, found, ISecurityRegistry.FlagOutcome.Accepted);
+        assertEq(securityRegistry.record(blId).referenceQuantity, 1_000 * UNIT);
+        _handover(blId, warehouse);
+        assertEq(securityRegistry.record(warehouse).flaggedBy, found);
     }
 
     function test_theCountedPaperIsMeasuredAgainstItsOwnReference() public {
