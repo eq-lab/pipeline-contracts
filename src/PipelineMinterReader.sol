@@ -32,6 +32,8 @@ contract PipelineMinterReader {
     uint256 private constant REF_HASHES_SEEN = 20;
     uint256 private constant YIELD_SCHEDULE = 21;
     uint256 private constant PENDING_FEES = 25;
+    uint256 private constant YIELD_SOURCE = 26;
+    uint256 private constant YIELD_DESTINATION = 27;
 
     MinterUpgradeable public immutable minter;
     bytes32 private immutable _minterStorage;
@@ -61,6 +63,11 @@ contract PipelineMinterReader {
         for (uint256 i; i < result.length; ++i) {
             result[i] = address(uint160(_read(data.offset(i))));
         }
+    }
+
+    function yieldCustodians() external view returns (address source, address destination) {
+        source = _address(YIELD_SOURCE);
+        destination = _address(YIELD_DESTINATION);
     }
 
     function bankCash() external view returns (uint256) {
@@ -126,8 +133,7 @@ contract PipelineMinterReader {
             fees: _read(slot.offset(1)),
             released: _read(slot.offset(2)),
             toPocket: uint8(word) != 0,
-            yieldEpoch: uint64(word >> 8),
-            feeUnlocksAt: uint64(word >> 72)
+            feeUnlocksAt: uint64(word >> 8)
         });
     }
 
@@ -137,7 +143,7 @@ contract PipelineMinterReader {
         returns (MinterUpgradeable.PendingFee memory fee)
     {
         bytes32 slot = _repaymentSlot(loanId, repaymentId);
-        fee.unlocksAt = uint64(_read(slot.offset(3)) >> 72);
+        fee.unlocksAt = uint64(_read(slot.offset(3)) >> 8);
         if (fee.unlocksAt != 0) fee.amount = _read(slot.offset(1));
     }
 

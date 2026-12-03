@@ -75,6 +75,8 @@ contract PipelineTestSetUp is Test {
     address public inspector = makeAddr("inspector");
     address public capitalWallet = makeAddr("capitalWallet");
     address public custodian = makeAddr("custodian");
+    address public yieldSource = makeAddr("yieldSource");
+    address public yieldCustody = makeAddr("yieldCustody");
     address public tokenHolder = makeAddr("tokenHolder");
     address public treasury = makeAddr("treasury");
 
@@ -103,6 +105,7 @@ contract PipelineTestSetUp is Test {
         _setupLoanRegistryManager();
         _setUpMinter();
         _setUpMinterOperators();
+        _setUpYieldCustodians();
         _setUpLoanRegistryRole();
         _setUpStakedPlUsdRole();
         _setUpPlUsdHolders();
@@ -560,7 +563,7 @@ contract PipelineTestSetUp is Test {
         bytes4[] memory selectors = new bytes4[](3);
         selectors[0] = MinterUpgradeable.recordWireIn.selector;
         selectors[1] = MinterUpgradeable.repay.selector;
-        selectors[2] = MinterUpgradeable.recordIncome.selector;
+        selectors[2] = MinterUpgradeable.mintYield.selector;
 
         vm.startPrank(admin);
         authority.grantRole(roleId, mintCaller, 0);
@@ -569,7 +572,7 @@ contract PipelineTestSetUp is Test {
 
         roleId = uint64(bytes8(keccak256("MINTER_OPS")));
 
-        selectors = new bytes4[](15);
+        selectors = new bytes4[](14);
         selectors[0] = MinterUpgradeable.assignWireIn.selector;
         selectors[1] = MinterUpgradeable.returnWireIn.selector;
         selectors[2] = MinterUpgradeable.disburse.selector;
@@ -582,14 +585,33 @@ contract PipelineTestSetUp is Test {
         selectors[9] = MinterUpgradeable.recordExpense.selector;
         selectors[10] = MinterUpgradeable.recordCorrection.selector;
         selectors[11] = MinterUpgradeable.correctVaultMint.selector;
-        selectors[12] = MinterUpgradeable.cancelYield.selector;
-        selectors[13] = MinterUpgradeable.pause.selector;
-        selectors[14] = MinterUpgradeable.unpause.selector;
+        selectors[12] = MinterUpgradeable.pause.selector;
+        selectors[13] = MinterUpgradeable.unpause.selector;
 
         vm.startPrank(admin);
         authority.grantRole(roleId, minterOps, 0);
         authority.setTargetFunctionRole(address(minter), selectors, roleId);
         vm.stopPrank();
+    }
+
+    function _setUpYieldCustodians() private {
+        address[] memory custodians = new address[](1);
+        custodians[0] = yieldCustody;
+
+        vm.startPrank(admin);
+        minter.setYieldCustodians(yieldSource, yieldCustody);
+        minter.setCustodians(custodians);
+        vm.stopPrank();
+
+        vm.prank(yieldSource);
+        usdc.approve(address(minter), type(uint256).max);
+    }
+
+    function _mintYield(uint256 amount) internal {
+        deal(address(usdc), yieldSource, usdc.balanceOf(yieldSource) + amount);
+
+        vm.prank(mintCaller);
+        minter.mintYield(amount);
     }
 
     function _setUpLoanRegistryRole() private {

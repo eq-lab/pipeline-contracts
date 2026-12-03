@@ -18,6 +18,7 @@ import {YieldVesting} from "./YieldVesting.sol";
 
 abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeable {
     using SafeERC20 for IPipelineUSD;
+    using SafeERC20 for IERC20;
     using SafeCast for uint256;
     using SafeCast for int256;
 
@@ -77,7 +78,6 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         uint256 fees;
         uint256 released;
         bool toPocket;
-        uint64 yieldEpoch;
         uint64 feeUnlocksAt;
     }
 
@@ -110,7 +110,6 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         uint256 repaymentId,
         uint256 saleId,
         uint256 cash,
-        uint256 interestMinted,
         uint256 fees,
         uint64 valueDate,
         bytes32 refHash
@@ -127,10 +126,10 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
     event LossAbsorbed(uint256 requested, uint256 pulled, uint256 covered);
     event YieldBooked(uint256 indexed epoch, uint256 amount);
     event YieldReleased(uint256 amount);
-    event YieldCancelled(uint256 indexed epoch, uint256 amount, uint256 minted, bytes32 refHash);
     event FeeStaked(uint256 indexed loanId, uint256 repaymentId, uint256 amount, uint256 shares);
     event TreasurySet(address treasury);
     event CustodiansSet(address[] custodians);
+    event YieldCustodiansSet(address source, address destination);
 
     error MinterZeroAddress();
     error MinterSameValue();
@@ -152,7 +151,6 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
     error MinterWrongEntry();
     error MinterPulledMoreThanRequested(uint256 requested, uint256 pulled);
     error MinterCoveredMoreThanRequested(uint256 requested, uint256 covered);
-    error MinterExceedsBookedYield();
     error MinterNoPendingFee();
     error MinterFeeLocked();
     error MinterReversalWindowClosed();
@@ -182,6 +180,8 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         mapping(bytes32 refHash => bool) refHashesSeen;
         YieldVesting.Schedule yieldSchedule;
         uint256 pendingFees;
+        address yieldSource;
+        address yieldDestination;
     }
 
     // keccak256(abi.encode(uint256(keccak256("pipeline.storage.Minter")) - 1)) & ~bytes32(uint256(0xff))
@@ -311,31 +311,23 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         bytes32 refHash,
         uint256 saleId
     ) external restricted whenNotPaused returns (uint256 repaymentId) {
-        if (repaymentData.offtakerReceived < repaymentData.equityDistributed) {
+        if (repaymentData.offtakerReceived < repaymentData.equityDistributed + repaymentData.seniorInterest) {
             revert MinterInvalidAmount();
         }
 
-        uint256 cash = repaymentData.offtakerReceived - repaymentData.equityDistributed;
-        uint256 interest = repaymentData.seniorInterest;
+        uint256 cash = repaymentData.offtakerReceived - repaymentData.equityDistributed - repaymentData.seniorInterest;
         uint256 fees = repaymentData.mgmtFee + repaymentData.perfFee + repaymentData.oetAlloc;
 
         MinterStorage storage $ = _getMinterStorage();
         _consumeRef($, refHash);
-        if (interest + fees != 0) _applyRateLimits(interest + fees);
+        if (fees != 0) _applyRateLimits(fees);
         $.bankCash += cash;
 
         bool toPocket;
         (repaymentId, toPocket) = $.loanRegistry.recordPayment(loanId, repaymentData);
 
         uint256 released;
-        uint64 yieldEpoch;
-        if (toPocket) {
-            IPocket _pocket = $.pocket;
-            if (interest != 0) _mintPlUsd($, address(_pocket), interest);
-            released = _pocket.release(loanId, repaymentData.seniorPrincipalRepaid, interest);
-        } else if (interest != 0) {
-            yieldEpoch = _bookYield($, interest);
-        }
+        if (toPocket) released = $.pocket.release(loanId, repaymentData.seniorPrincipalRepaid, 0);
 
         uint64 feeUnlocksAt;
         if (fees != 0) {
@@ -345,25 +337,19 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
 
         _syncDebt($, loanId);
 
-        $.repayments[loanId][repaymentId] = Repayment({
-            feeShares: 0,
-            fees: fees,
-            released: released,
-            toPocket: toPocket,
-            yieldEpoch: yieldEpoch,
-            feeUnlocksAt: feeUnlocksAt
-        });
+        $.repayments[loanId][repaymentId] =
+            Repayment({feeShares: 0, fees: fees, released: released, toPocket: toPocket, feeUnlocksAt: feeUnlocksAt});
 
-        emit CashRepaid(loanId, repaymentId, saleId, cash, interest, fees, valueDate, refHash);
+        emit CashRepaid(loanId, repaymentId, saleId, cash, fees, valueDate, refHash);
     }
 
     function reverseRepay(uint256 loanId, uint256 repaymentId, bytes32 refHash) external restricted {
         MinterStorage storage $ = _getMinterStorage();
-        (uint256 principal, uint256 interest) = $.loanRegistry.unrecordPayment(loanId, repaymentId);
+        (uint256 principal,) = $.loanRegistry.unrecordPayment(loanId, repaymentId);
 
         Repayment storage record = $.repayments[loanId][repaymentId];
         uint256 fees = record.fees;
-        uint256 cash = principal + interest + fees;
+        uint256 cash = principal + fees;
         _consumeRef($, refHash);
         _subBankCash($, cash);
 
@@ -372,11 +358,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
             _unbookFee($, record, fees);
         }
 
-        if (record.toPocket) {
-            $.pocket.unrelease(loanId, record.released, interest);
-        } else if (interest != 0) {
-            _absorb($, _unbookYield($, interest, record.yieldEpoch));
-        }
+        if (record.toPocket) $.pocket.unrelease(loanId, record.released, 0);
 
         _syncDebt($, loanId);
 
@@ -467,16 +449,13 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         emit RampClosed(id, received, loss, refHash);
     }
 
-    function recordIncome(uint256 delta, uint64 valueDate, bytes32 refHash) external restricted whenNotPaused {
-        if (delta == 0) revert MinterInvalidAmount();
+    function mintYield(uint256 amount) external restricted whenNotPaused {
+        if (amount == 0) revert MinterInvalidAmount();
 
         MinterStorage storage $ = _getMinterStorage();
-        _consumeRef($, refHash);
-        _applyRateLimits(delta);
-        $.bankCash += delta;
-        _bookYield($, delta);
-
-        _recordCash($, CashReason.Income, delta.toInt256(), valueDate, refHash);
+        _applyRateLimits(amount);
+        $.usdc.safeTransferFrom($.yieldSource, $.yieldDestination, amount);
+        _bookYield($, amount);
     }
 
     function recordExpense(uint256 delta, uint64 valueDate, bytes32 refHash) external restricted {
@@ -533,17 +512,6 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         emit FeeStaked(loanId, repaymentId, fees, shares);
     }
 
-    function cancelYield(uint256 amount, uint256 epoch, bytes32 refHash) external restricted {
-        if (amount == 0) revert MinterInvalidAmount();
-
-        MinterStorage storage $ = _getMinterStorage();
-        _consumeRef($, refHash);
-        uint256 minted = _unbookYield($, amount, epoch);
-        _absorb($, minted);
-
-        emit YieldCancelled(epoch, amount, minted, refHash);
-    }
-
     function setTreasury(address newTreasury) external restricted {
         _setTreasury(_getMinterStorage(), newTreasury);
     }
@@ -555,6 +523,14 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         _getMinterStorage().custodians = newCustodians;
 
         emit CustodiansSet(newCustodians);
+    }
+
+    function setYieldCustodians(address source, address destination) external restricted {
+        MinterStorage storage $ = _getMinterStorage();
+        $.yieldSource = source;
+        $.yieldDestination = destination;
+
+        emit YieldCustodiansSet(source, destination);
     }
 
     function pause() external restricted {
@@ -635,41 +611,19 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         (schedule, due) = YieldVesting.current($.yieldSchedule, block.timestamp);
         $.yieldSchedule = schedule;
         if (due != 0) {
-            _mintPlUsd($, address($.stakedPlUsd), due);
+            $.plUsd.safeTransfer(address($.stakedPlUsd), due);
 
             emit YieldReleased(due);
         }
     }
 
-    function _bookYield(MinterStorage storage $, uint256 amount) private returns (uint64 epoch) {
+    function _bookYield(MinterStorage storage $, uint256 amount) private {
         _release($);
+        _mintPlUsd($, address(this), amount);
         YieldVesting.Schedule storage schedule = $.yieldSchedule;
         schedule.accruing += amount;
-        epoch = uint64(schedule.epoch);
 
-        emit YieldBooked(epoch, amount);
-    }
-
-    function _unbookYield(MinterStorage storage $, uint256 amount, uint256 booked) private returns (uint256 minted) {
-        _release($);
-        YieldVesting.Schedule storage schedule = $.yieldSchedule;
-        uint256 epoch = schedule.epoch;
-        if (booked > epoch) revert MinterExceedsBookedYield();
-
-        if (booked == epoch) {
-            if (amount > schedule.accruing) revert MinterExceedsBookedYield();
-            schedule.accruing -= amount;
-        } else if (booked + 1 == epoch) {
-            uint256 vesting = schedule.vesting;
-            if (amount > vesting) revert MinterExceedsBookedYield();
-            vesting -= amount;
-            uint256 released = YieldVesting.vested(vesting, block.timestamp);
-            minted = schedule.released - released;
-            schedule.vesting = vesting;
-            schedule.released = released;
-        } else {
-            minted = amount;
-        }
+        emit YieldBooked(schedule.epoch, amount);
     }
 
     function _unbookFee(MinterStorage storage $, Repayment storage record, uint256 fees) private {
