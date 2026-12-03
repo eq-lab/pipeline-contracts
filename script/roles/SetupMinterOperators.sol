@@ -21,9 +21,9 @@ contract SetupMinterOperators is Script, Deployments {
         bytes4[] memory mintSelectors = new bytes4[](3);
         mintSelectors[0] = MinterUpgradeable.recordWireIn.selector;
         mintSelectors[1] = MinterUpgradeable.repay.selector;
-        mintSelectors[2] = MinterUpgradeable.recordIncome.selector;
+        mintSelectors[2] = MinterUpgradeable.mintYield.selector;
 
-        bytes4[] memory opsSelectors = new bytes4[](13);
+        bytes4[] memory opsSelectors = new bytes4[](12);
         opsSelectors[0] = MinterUpgradeable.assignWireIn.selector;
         opsSelectors[1] = MinterUpgradeable.returnWireIn.selector;
         opsSelectors[2] = MinterUpgradeable.disburse.selector;
@@ -36,7 +36,6 @@ contract SetupMinterOperators is Script, Deployments {
         opsSelectors[9] = MinterUpgradeable.recordExpense.selector;
         opsSelectors[10] = MinterUpgradeable.recordCorrection.selector;
         opsSelectors[11] = MinterUpgradeable.correctVaultMint.selector;
-        opsSelectors[12] = MinterUpgradeable.cancelYield.selector;
 
         address mintCaller = address(uint160(uint256(valueOf("MintCaller", false))));
         uint32 mintCallerDelay = uint32(uint256(valueOf("MintCaller__Delay", true)));

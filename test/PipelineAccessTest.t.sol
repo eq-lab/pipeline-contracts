@@ -330,7 +330,7 @@ contract PipelineAccessTest is PipelineTestSetUp {
         vm.expectRevert(unauthorized);
         minter.repay(0, repayment, 0, bytes32(0), 0);
         vm.expectRevert(unauthorized);
-        minter.recordIncome(0, 0, bytes32(0));
+        minter.mintYield(0);
         vm.stopPrank();
     }
 
@@ -365,8 +365,6 @@ contract PipelineAccessTest is PipelineTestSetUp {
         vm.expectRevert(unauthorized);
         minter.correctVaultMint(0, bytes32(0));
         vm.expectRevert(unauthorized);
-        minter.cancelYield(0, 0, bytes32(0));
-        vm.expectRevert(unauthorized);
         minter.pause();
         vm.expectRevert(unauthorized);
         minter.unpause();
@@ -384,6 +382,8 @@ contract PipelineAccessTest is PipelineTestSetUp {
         minter.setTreasury(caller);
         vm.expectRevert(unauthorized);
         minter.setCustodians(custodians);
+        vm.expectRevert(unauthorized);
+        minter.setYieldCustodians(caller, caller);
         vm.expectRevert(unauthorized);
         minter.increaseTxLimit(0);
         vm.expectRevert(unauthorized);

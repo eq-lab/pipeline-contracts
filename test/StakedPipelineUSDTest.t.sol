@@ -711,8 +711,7 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
     function test_yieldTheEntryWouldReleaseCountsTowardsTheFloor() public {
         _afterLoss(1_000 * UNIT);
         uint256 epoch1 = (vm.getBlockTimestamp() / YIELD_EPOCH + 1) * YIELD_EPOCH;
-        vm.prank(mintCaller);
-        minter.recordIncome(20 * UNIT, 0, bytes32(uint256(1)));
+        _mintYield(20 * UNIT);
 
         vm.warp(epoch1 + YIELD_EPOCH / 2 - 1);
         assertLt(minterReader.releasableYield(), 10 * UNIT);
@@ -845,8 +844,7 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
 
     function _vest(uint256 amount) private {
         uint256 epoch = vm.getBlockTimestamp() / YIELD_EPOCH;
-        vm.prank(mintCaller);
-        minter.recordIncome(2 * amount, 0, keccak256(abi.encode(vm.getBlockTimestamp(), amount)));
+        _mintYield(2 * amount);
         vm.warp((epoch + 1) * YIELD_EPOCH + YIELD_EPOCH / 2);
     }
 
