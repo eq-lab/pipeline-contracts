@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.34;
 
+import {Vm} from "forge-std/Vm.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 
+import {ILoanRegistry} from "../src/interfaces/ILoanRegistry.sol";
 import {PocketUpgradeable} from "../src/pocket/PocketUpgradeable.sol";
 import {WhitelistAccessedUpgradeable} from "../src/whitelist/WhitelistAccessedUpgradeable.sol";
 
@@ -14,6 +16,7 @@ contract PocketTest is PipelineTestSetUp {
     uint256 constant SHARE_UNIT = 1e6;
 
     uint256 stakers;
+    mapping(uint256 loanId => uint256) outstanding;
 
     function setUp() public override {
         super.setUp();
@@ -24,6 +27,26 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(pocket.authority(), address(authority));
         assertEq(pocket.stakedPlUsd(), address(sPlUsd));
         assertEq(pocket.plUsd(), address(plUsd));
+        assertEq(pocket.loanRegistry(), address(loanRegistry));
+    }
+
+    function test_setLoanRegistry() public {
+        address newLoanRegistry = makeAddr("newLoanRegistry");
+
+        vm.expectEmit(address(pocket));
+        emit PocketUpgradeable.LoanRegistrySet(newLoanRegistry);
+
+        vm.prank(admin);
+        pocket.setLoanRegistry(newLoanRegistry);
+        assertEq(pocket.loanRegistry(), newLoanRegistry);
+
+        vm.prank(admin);
+        vm.expectRevert(PocketUpgradeable.PocketSameValue.selector);
+        pocket.setLoanRegistry(newLoanRegistry);
+
+        vm.prank(admin);
+        vm.expectRevert(PocketUpgradeable.PocketZeroAddress.selector);
+        pocket.setLoanRegistry(address(0));
     }
 
     function test_defaultOpensPocket() public {
@@ -79,19 +102,34 @@ contract PocketTest is PipelineTestSetUp {
         _assertBacked();
     }
 
-    function test_releaseCapsPrincipalAtHeld() public {
+    function test_aRecoveryFillsTheLoansUncoveredPartFirst() public {
         _stake(300);
         assertEq(_default(500), 300);
 
         vm.expectEmit(address(pocket));
-        emit PocketUpgradeable.Released(LOAN, 450, 300, 10);
+        emit PocketUpgradeable.Released(LOAN, 450, 250, 250, 0, 10);
 
-        assertEq(_recover(450, 10), 300);
+        assertEq(_recover(450, 10), 250);
 
         PocketUpgradeable.PocketData memory pocketData = pocket.pocket(LOAN);
+        assertEq(pocketData.held, 50);
+        assertEq(pocketData.reserved, 0);
+        assertEq(pocketData.releasedTotal, 260);
+        assertEq(pocketData.releasedPrincipal, 250);
+        _assertBacked();
+
+        assertEq(_recover(50, 0), 50);
+        pocketData = pocket.pocket(LOAN);
         assertEq(pocketData.held, 0);
         assertEq(pocketData.releasedTotal, 310);
         _assertBacked();
+    }
+
+    function test_aRecoveryAndAWriteDownSplitTheSameWayInEitherOrder() public {
+        uint256 snapshot = vm.snapshotState();
+        _assertRecoveryAndWriteDownSplit(true);
+        vm.revertToState(snapshot);
+        _assertRecoveryAndWriteDownSplit(false);
     }
 
     function test_burnFromHeldOnly() public {
@@ -122,18 +160,18 @@ contract PocketTest is PipelineTestSetUp {
     function test_unrelease() public {
         _stake(1_000);
         _default(500);
-        uint256 released = _recover(200, 50);
+        uint256 freed = _recover(200, 50);
         uint256 totalSupplyBefore = plUsd.totalSupply();
 
         vm.expectEmit(address(pocket));
-        emit PocketUpgradeable.Unreleased(LOAN, released, 50);
+        emit PocketUpgradeable.Unreleased(LOAN, freed, 200, 0, 0, 50);
 
-        vm.prank(address(minter));
-        pocket.unrelease(LOAN, released, 50);
+        _reverse(LOAN, 200, freed, 50);
 
         PocketUpgradeable.PocketData memory pocketData = pocket.pocket(LOAN);
         assertEq(pocketData.held, 500);
         assertEq(pocketData.releasedTotal, 0);
+        assertEq(pocketData.releasedPrincipal, 0);
         assertEq(plUsd.balanceOf(address(pocket)), 500);
         assertEq(plUsd.totalSupply(), totalSupplyBefore - 50);
         _assertBacked();
@@ -149,9 +187,14 @@ contract PocketTest is PipelineTestSetUp {
         vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketAlreadyClaimed.selector, LOAN));
         pocket.unrelease(LOAN, 200, 50);
 
+        bytes memory exceedsReleased = abi.encodeWithSelector(PocketUpgradeable.PocketExceedsReleased.selector, LOAN);
         vm.prank(address(minter));
-        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketExceedsReleased.selector, LOAN, 500, 250));
+        vm.expectRevert(exceedsReleased);
         pocket.unrelease(LOAN, 500, 0);
+
+        vm.prank(address(minter));
+        vm.expectRevert(exceedsReleased);
+        pocket.unrelease(LOAN, 0, 51);
     }
 
     function test_unreleaseRefusedAfterPartialClaim() public {
@@ -168,8 +211,7 @@ contract PocketTest is PipelineTestSetUp {
 
         assertEq(_claim(b), 50);
 
-        vm.prank(address(loanRegistry));
-        (uint256 burned, uint256 covered) = pocket.burn(LOAN, 400);
+        (uint256 burned, uint256 covered) = _writeDown(LOAN, 400);
         assertEq(burned, 400);
         assertEq(covered, 0);
         _assertBacked();
@@ -205,7 +247,16 @@ contract PocketTest is PipelineTestSetUp {
         pocket.claim(LOAN);
 
         vm.expectRevert(notOpened);
+        pocket.settle(LOAN);
+
+        vm.expectRevert(notOpened);
         pocket.claimable(LOAN, lp);
+
+        vm.expectRevert(notOpened);
+        pocket.releasable(LOAN);
+
+        vm.expectRevert(notOpened);
+        pocket.exposure(LOAN);
 
         vm.expectRevert(notOpened);
         pocket.pocket(LOAN);
@@ -259,8 +310,7 @@ contract PocketTest is PipelineTestSetUp {
         vm.expectRevert(noHolders);
         pocket.release(LOAN, 1_000, 0);
 
-        vm.prank(address(loanRegistry));
-        (uint256 burned, uint256 covered) = pocket.burn(LOAN, 1_000);
+        (uint256 burned, uint256 covered) = _writeDown(LOAN, 1_000);
         assertEq(burned, 0);
         assertEq(covered, 0);
         _assertBacked();
@@ -291,6 +341,7 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(pocketData.held, 1_000);
         assertTrue(pocket.hasHolders(LOAN));
         assertEq(pocket.holding()[0], LOAN);
+        assertEq(pocket.carvedOut().length, 1);
 
         assertEq(_recover(1_000, 10), 1_000);
         assertEq(_claim(b), 1_010);
@@ -304,6 +355,21 @@ contract PocketTest is PipelineTestSetUp {
 
         vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketNotOpened.selector, LOAN + 1));
         pocket.hasHolders(LOAN + 1);
+    }
+
+    function test_anyoneCanSettle() public {
+        _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 201);
+        vm.roll(300);
+        _recoverLoan(3, 500, 0);
+        _recoverLoan(4, 500, 0);
+
+        vm.expectEmit(address(pocket));
+        emit PocketUpgradeable.Settled(3, 400, 0);
+
+        vm.prank(makeAddr("anyone"));
+        assertEq(pocket.settle(3), 400);
     }
 
     function test_aLossTheVaultCannotTakeIsBurnedFromThePockets() public {
@@ -353,8 +419,7 @@ contract PocketTest is PipelineTestSetUp {
         emit PocketUpgradeable.Covered(3, true, 4, 400);
         vm.expectEmit(address(pocket));
         emit PocketUpgradeable.Burned(4, 500, 100, 400);
-        vm.prank(address(loanRegistry));
-        (uint256 burned, uint256 covered) = pocket.burn(4, 500);
+        (uint256 burned, uint256 covered) = _writeDown(4, 500);
         assertEq(burned, 100);
         assertEq(covered, 400);
         assertEq(pocket.pocket(4).held, 0);
@@ -362,8 +427,11 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(pocket.pocket(3).burnedTotal, 400);
         _assertAllBacked(3, 4);
 
-        vm.prank(address(minter));
-        assertEq(pocket.release(3, 500, 0), 100);
+        assertEq(_recoverLoan(3, 500, 0), 100);
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(3);
+        assertEq(pocketData.held, 0);
+        assertEq(pocketData.reserved, 0);
+        assertEq(pocketData.releasedTotal, 100);
         _assertAllBacked(3, 4);
     }
 
@@ -376,48 +444,384 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(_defaultAt(4, 500, 202), 500);
 
         vm.roll(300);
-        vm.prank(address(loanRegistry));
-        (uint256 burned, uint256 covered) = pocket.burn(3, 500);
+        (uint256 burned, uint256 covered) = _writeDown(3, 500);
         assertEq(burned, 100);
         assertEq(covered, 0);
         assertEq(pocket.pocket(4).held, 500);
         _assertAllBacked(3, 4);
     }
 
-    function test_releasedPrincipalIsNotReachedByALaterWriteDown() public {
+    function test_repaidPrincipalIsKeptBackForWhatAYoungerDefaultLacks() public {
+        address a = _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 201);
+        assertEq(pocket.exposure(3), 400);
+        assertEq(pocket.exposure(4), 0);
+
+        vm.roll(300);
+        vm.expectEmit(address(pocket));
+        emit PocketUpgradeable.Released(3, 500, 500, 100, 400, 7);
+        assertEq(_recoverLoan(3, 500, 7), 500);
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(3);
+        assertEq(pocketData.held, 0);
+        assertEq(pocketData.reserved, 400);
+        assertEq(pocketData.releasedTotal, 107);
+        assertEq(pocketData.releasedPrincipal, 100);
+        assertEq(pocket.claimable(3, a), 107);
+        uint256[] memory holding = pocket.holding();
+        assertEq(holding.length, 2);
+        assertEq(holding[0], 3);
+        assertEq(holding[1], 4);
+        _assertAllBacked(3, 4);
+
+        (uint256 burned, uint256 covered) = _writeDown(4, 500);
+        assertEq(burned, 100);
+        assertEq(covered, 400);
+        pocketData = pocket.pocket(3);
+        assertEq(pocketData.reserved, 0);
+        assertEq(pocketData.burnedTotal, 400);
+        assertEq(pocketData.releasedTotal, 107);
+        assertEq(_claim(a, 3), 107);
+        assertEq(pocket.holding().length, 0);
+        _assertAllBacked(3, 4);
+    }
+
+    function test_caseTwoEndsTheSameInEitherOrder() public {
+        uint256 snapshot = vm.snapshotState();
+        (uint256 claimable, uint256 keptBack, uint256 burnedTotal, uint256 balance) = _caseTwoEnd(true);
+        vm.revertToState(snapshot);
+        (uint256 claimable2, uint256 keptBack2, uint256 burnedTotal2, uint256 balance2) = _caseTwoEnd(false);
+
+        assertEq(claimable, claimable2);
+        assertEq(keptBack, keptBack2);
+        assertEq(burnedTotal, burnedTotal2);
+        assertEq(balance, balance2);
+        assertEq(claimable, 100);
+        assertEq(keptBack, 0);
+        assertEq(burnedTotal, 500);
+        assertEq(balance, 100);
+    }
+
+    function test_keptBackPrincipalIsReleasedOnceTheYoungerLoanIsRecovered() public {
+        address a = _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 201);
+        vm.roll(300);
+        _recoverLoan(3, 500, 0);
+        assertEq(pocket.pocket(3).reserved, 400);
+
+        assertEq(_recoverLoan(4, 500, 0), 100);
+        assertEq(pocket.exposure(3), 0);
+        assertEq(pocket.releasable(3), 400);
+        assertEq(pocket.claimable(3, a), 100);
+        assertEq(pocket.pocket(3).reserved, 400);
+
+        assertEq(pocket.settle(3), 400);
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(3);
+        assertEq(pocketData.reserved, 0);
+        assertEq(pocketData.releasedTotal, 500);
+        assertEq(pocket.settle(3), 0);
+        assertEq(_claim(a, 3), 500);
+        assertEq(_claim(a, 4), 100);
+        _assertAllBacked(3, 4);
+    }
+
+    function test_claimPaysOnlyWhatIsReleased() public {
+        address a = _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 201);
+        vm.roll(300);
+        _recoverLoan(3, 500, 0);
+        assertEq(_recoverLoan(4, 150, 0), 0);
+        assertEq(pocket.exposure(3), 250);
+
+        assertEq(_claim(a, 3), 100);
+        assertEq(pocket.releasable(3), 150);
+        assertEq(pocket.settle(3), 150);
+        assertEq(_claim(a, 3), 150);
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(3);
+        assertEq(pocketData.reserved, 250);
+        assertEq(pocketData.releasedTotal, 250);
+        _assertAllBacked(3, 4);
+    }
+
+    function test_aChargeForAnotherLoanIsRefilledBeforeTheStakersArePaid() public {
+        address a = _stake(1_000);
+        _defaultAt(3, 600, 200);
+        assertEq(_defaultAt(4, 600, 201), 400);
+
+        vm.roll(300);
+        (uint256 burned, uint256 covered) = _writeDown(4, 600);
+        assertEq(burned, 400);
+        assertEq(covered, 200);
+        assertEq(pocket.pocket(3).held, 400);
+        assertEq(_recoverLoan(3, 300, 0), 100);
+        (burned, covered) = _writeDown(3, 300);
+        assertEq(burned, 300);
+        assertEq(covered, 0);
+        assertEq(_claim(a, 3), 100);
+        _assertAllBacked(3, 4);
+    }
+
+    function test_aLossOfTheVaultIsSharedByHeldAndKeptBackPlUsd() public {
+        _stake(1_000);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 1_000, 201);
+        vm.roll(300);
+        _recoverLoan(3, 500, 0);
+        assertEq(pocket.pocket(3).held, 0);
+        assertEq(pocket.pocket(3).reserved, 500);
+
+        assertEq(_cover(300), 300);
+        PocketUpgradeable.PocketData memory pocket3 = pocket.pocket(3);
+        PocketUpgradeable.PocketData memory pocket4 = pocket.pocket(4);
+        assertEq(pocket3.reserved, 350);
+        assertEq(pocket3.burnedTotal, 150);
+        assertEq(pocket4.held, 350);
+        assertEq(pocket4.burnedTotal, 150);
+        _assertAllBacked(3, 4);
+    }
+
+    function test_unreleaseRestoresOnlyWhatWasNotBurnedMeanwhile() public {
         _stake(600);
         _defaultAt(3, 500, 200);
         _defaultAt(4, 500, 201);
+        vm.roll(300);
+        uint256 freed = _recoverLoan(3, 500, 10);
+        _writeDown(4, 500);
+
+        _reverse(3, 500, freed, 10);
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(3);
+        assertEq(pocketData.held, 100);
+        assertEq(pocketData.reserved, 0);
+        assertEq(pocketData.releasedTotal, 0);
+        assertEq(pocketData.releasedPrincipal, 0);
+        assertEq(pocketData.burnedTotal, 400);
+        _assertAllBacked(3, 4);
+    }
+
+    function test_aReversalSplitsTheRepaidPrincipalLeftByTodaysExposure() public {
+        address a = _stake(600);
+        _defaultAt(3, 500, 200);
+        assertEq(_recoverLoan(3, 100, 0), 100);
+        assertEq(pocket.pocket(3).releasedPrincipal, 100);
+        assertEq(_defaultAt(4, 500, 201), 100);
+        assertEq(_recoverLoan(3, 100, 0), 100);
+        assertEq(pocket.pocket(3).reserved, 100);
+
+        _reverse(3, 100, 100, 0);
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(3);
+        assertEq(pocketData.held, 400);
+        assertEq(pocketData.reserved, 100);
+        assertEq(pocketData.releasedPrincipal, 0);
+        assertEq(pocket.claimable(3, a), 0);
+        _assertAllBacked(3, 4);
+    }
+
+    function test_aReversalReleasesWhatNoYoungerDefaultNeeds() public {
+        address a = _stake(1_000);
+        _defaultAt(3, 500, 200);
+        uint256 first = _recoverLoan(3, 100, 0);
+        _recoverLoan(3, 100, 0);
+
+        vm.recordLogs();
+        _reverse(3, 100, first, 0);
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 1);
+        assertEq(logs[0].emitter, address(pocket));
+        assertEq(logs[0].topics[0], PocketUpgradeable.Unreleased.selector);
+        assertEq(logs[0].topics[1], bytes32(uint256(3)));
+        assertEq(logs[0].data, abi.encode(100, 100, 100, 0, 0));
+
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(3);
+        assertEq(pocketData.held, 400);
+        assertEq(pocketData.reserved, 0);
+        assertEq(pocketData.releasedPrincipal, 100);
+        assertEq(pocket.claimable(3, a), 100);
+        _assertBacked();
+    }
+
+    function test_defaultsInTheSameBlockKeepBackForEachOther() public {
+        _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 200);
+        assertEq(pocket.exposure(3), 400);
+        assertEq(pocket.exposure(4), 0);
+
+        assertEq(_recoverLoan(4, 400, 0), 0);
+        assertEq(_recoverLoan(3, 500, 0), 500);
+        assertEq(pocket.pocket(3).reserved, 0);
+    }
+
+    function test_aLossOfTheVaultKeepsBackForADefaultInTheSameBlock() public {
+        _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 200);
+        vm.roll(300);
+        _recoverLoan(3, 500, 0);
+
+        assertEq(_cover(50), 50);
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(3);
+        assertEq(pocketData.reserved, 360);
+        assertEq(pocketData.releasedTotal, 100);
+
+        (uint256 burned, uint256 covered) = _writeDown(4, 500);
+        assertEq(burned, 90);
+        assertEq(covered, 360);
+        _assertAllBacked(3, 4);
+    }
+
+    function test_aLossTakesKeptBackPrincipalBeforeWhatBacksTheLoansOutstanding() public {
+        _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 201);
+        vm.roll(300);
+        assertEq(_recoverLoan(3, 300, 0), 300);
+        assertEq(pocket.pocket(3).held, 200);
+        assertEq(pocket.pocket(3).reserved, 300);
+
+        assertEq(_cover(50), 50);
+        assertEq(pocket.pocket(3).held, 200);
+        assertEq(pocket.pocket(3).reserved, 259);
+
+        _recoverLoan(4, 500, 0);
+        assertEq(pocket.settle(3), 259);
+        (uint256 burned, uint256 covered) = _writeDown(3, 200);
+        assertEq(burned, 200);
+        assertEq(covered, 0);
+        _assertAllBacked(3, 4);
+    }
+
+    function test_theCarvedOutListFollowsEachPocketsHeld() public {
+        _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 201);
+        _assertCarvedOut(0, 3, 200, 500);
+        _assertCarvedOut(1, 4, 201, 100);
 
         vm.roll(300);
-        vm.prank(address(minter));
-        assertEq(pocket.release(3, 500, 0), 500);
-        vm.prank(address(loanRegistry));
-        (uint256 burned, uint256 covered) = pocket.burn(4, 500);
+        _cover(50);
+        _assertCarvedOut(0, 3, 200, 459);
+        _assertCarvedOut(1, 4, 201, 91);
+
+        _writeDown(4, 500);
+        _assertCarvedOut(0, 3, 200, 50);
+        _assertCarvedOut(1, 4, 201, 0);
+    }
+
+    function test_settleStopsTrackingClosedLoans() public {
+        _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 201);
+        _defaultAt(5, 100, 202);
+
+        vm.roll(300);
+        _writeDown(4, 500);
+        _close(4);
+        _recoverLoan(3, 500, 0);
+        _assertCarvedOutIds(3, 4, 5);
+
+        pocket.settle(5);
+        _assertCarvedOutIds(3, 4, 5);
+
+        pocket.settle(3);
+        PocketUpgradeable.CarvedOutLoan[] memory loans = pocket.carvedOut();
+        assertEq(loans.length, 2);
+        assertEq(loans[0].loanId, 3);
+        assertEq(loans[1].loanId, 5);
+
+        _close(3);
+        pocket.settle(3);
+        loans = pocket.carvedOut();
+        assertEq(loans.length, 1);
+        assertEq(loans[0].loanId, 5);
+    }
+
+    function test_aLossOfTheVaultDoesNotDependOnWhoSettledBefore() public {
+        uint256 snapshot = vm.snapshotState();
+        uint256[4] memory settled = _vaultLossAfterTheYoungerGapIsFilled(true);
+        vm.revertToState(snapshot);
+        uint256[4] memory unsettled = _vaultLossAfterTheYoungerGapIsFilled(false);
+
+        for (uint256 i; i < 4; ++i) {
+            assertEq(unsettled[i], settled[i]);
+        }
+        assertEq(settled[0], 20);
+        assertEq(settled[1], 30);
+        assertEq(settled[2], 0);
+        assertEq(settled[3], 100);
+    }
+
+    function test_principalNoLongerNeededChangesOnlyWhichOlderPocketPays() public {
+        uint256 snapshot = vm.snapshotState();
+        (uint256 burned, uint256 covered, uint256 loan3Paid) = _writeDownWithPrincipalNoLongerNeeded(false);
+        assertEq(burned, 400);
+        assertEq(covered, 100);
+        assertEq(loan3Paid, 40);
+
+        vm.revertToState(snapshot);
+        (burned, covered, loan3Paid) = _writeDownWithPrincipalNoLongerNeeded(true);
+        assertEq(burned, 400);
+        assertEq(covered, 100);
+        assertEq(loan3Paid, 25);
+    }
+
+    function test_whichOlderPocketPaysCanDependOnTheOrder() public {
+        uint256 snapshot = vm.snapshotState();
+        (uint256 paid3, uint256 paid4) = _olderPocketsPaid(false);
+        assertEq(paid3, 90);
+        assertEq(paid4, 270);
+
+        vm.revertToState(snapshot);
+        (paid3, paid4) = _olderPocketsPaid(true);
+        assertEq(paid3, 80);
+        assertEq(paid4, 280);
+    }
+
+    function test_aYoungerRecoveryReversedAfterSettleIsNotKeptBackForAgain() public {
+        _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 201);
+        vm.roll(300);
+        _recoverLoan(3, 500, 0);
+        uint256 freed = _recoverLoan(4, 500, 0);
+        assertEq(pocket.settle(3), 400);
+
+        _reverse(4, 500, freed, 0);
+        assertEq(pocket.exposure(3), 400);
+        (uint256 burned, uint256 covered) = _writeDown(4, 500);
         assertEq(burned, 100);
         assertEq(covered, 0);
         _assertAllBacked(3, 4);
     }
 
     function test_holdingListsThePocketsWithPlUsd() public {
-        _stake(500);
+        _stake(1_000);
         _defaultAt(3, 500, 200);
-        assertEq(_defaultAt(4, 500, 201), 0);
         uint256[] memory holding = pocket.holding();
         assertEq(holding.length, 1);
         assertEq(holding[0], 3);
 
         vm.roll(300);
-        vm.prank(address(minter));
-        uint256 released = pocket.release(3, 500, 0);
+        uint256 freed = _recoverLoan(3, 500, 0);
         assertEq(pocket.holding().length, 0);
 
-        vm.prank(address(minter));
-        pocket.unrelease(3, released, 0);
+        _reverse(3, 500, freed, 0);
         assertEq(pocket.holding()[0], 3);
 
-        vm.prank(address(loanRegistry));
-        pocket.burn(3, 500);
+        _writeDown(3, 500);
+        assertEq(pocket.holding().length, 0);
+
+        _defaultAt(4, 500, 400);
+        assertEq(_defaultAt(5, 500, 401), 0);
+        vm.roll(500);
+        _recoverLoan(4, 500, 0);
+        holding = pocket.holding();
+        assertEq(holding.length, 1);
+        assertEq(holding[0], 4);
+
+        _writeDown(5, 500);
         assertEq(pocket.holding().length, 0);
     }
 
@@ -454,6 +858,115 @@ contract PocketTest is PipelineTestSetUp {
         _assertBacked();
     }
 
+    function _assertRecoveryAndWriteDownSplit(bool recoveryFirst) private {
+        _stake(300);
+        _default(500);
+
+        uint256 burned;
+        if (recoveryFirst) {
+            _recover(100, 0);
+            (burned,) = _writeDown(LOAN, 400);
+        } else {
+            (burned,) = _writeDown(LOAN, 400);
+            _recover(100, 0);
+        }
+
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(LOAN);
+        assertEq(burned, 300);
+        assertEq(pocketData.releasedTotal, 0);
+        assertEq(pocketData.held, 0);
+        _assertBacked();
+    }
+
+    function _caseTwoEnd(bool recoveryFirst)
+        private
+        returns (uint256 claimable, uint256 keptBack, uint256 burnedTotal, uint256 balance)
+    {
+        address a = _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 201);
+        vm.roll(300);
+        if (recoveryFirst) {
+            _recoverLoan(3, 500, 0);
+            _writeDown(4, 500);
+        } else {
+            _writeDown(4, 500);
+            _recoverLoan(3, 500, 0);
+        }
+        pocket.settle(3);
+        _assertAllBacked(3, 4);
+
+        PocketUpgradeable.PocketData memory pocket3 = pocket.pocket(3);
+        PocketUpgradeable.PocketData memory pocket4 = pocket.pocket(4);
+        claimable = pocket.claimable(3, a);
+        keptBack = pocket3.held + pocket3.reserved;
+        burnedTotal = pocket3.burnedTotal + pocket4.burnedTotal;
+        balance = plUsd.balanceOf(address(pocket));
+    }
+
+    function _vaultLossAfterTheYoungerGapIsFilled(bool settleFirst) private returns (uint256[4] memory result) {
+        address a = _stake(150);
+        _defaultAt(3, 100, 200);
+        assertEq(_defaultAt(4, 100, 201), 50);
+        vm.roll(300);
+        _recoverLoan(3, 100, 0);
+        assertEq(pocket.pocket(3).reserved, 50);
+        _recoverLoan(4, 50, 0);
+        assertEq(pocket.releasable(3), 50);
+        if (settleFirst) pocket.settle(3);
+
+        result[0] = _cover(20);
+        (result[1], result[2]) = _writeDown(4, 50);
+        _assertAllBacked(3, 4);
+        result[3] = pocket.claimable(3, a);
+    }
+
+    function _writeDownWithPrincipalNoLongerNeeded(bool settleFirst)
+        private
+        returns (uint256 burned, uint256 covered, uint256 loan3Paid)
+    {
+        _stake(1_000);
+        _defaultAt(3, 300, 200);
+        _defaultAt(4, 300, 201);
+        assertEq(_defaultAt(5, 600, 202), 400);
+        vm.roll(300);
+        _recoverLoan(3, 300, 0);
+        assertEq(_recoverLoan(5, 100, 0), 0);
+        assertEq(pocket.releasable(3), 100);
+        if (settleFirst) pocket.settle(3);
+
+        (burned, covered) = _writeDown(5, 500);
+        _assertAllBacked(3, 4, 5);
+        loan3Paid = pocket.pocket(3).burnedTotal;
+    }
+
+    function _olderPocketsPaid(bool recoveriesFirst) private returns (uint256 paid3, uint256 paid4) {
+        _stake(420);
+        _defaultAt(3, 100, 200);
+        _defaultAt(4, 300, 201);
+        assertEq(_defaultAt(5, 60, 202), 20);
+        vm.roll(300);
+
+        uint256 burned;
+        uint256 covered;
+        if (recoveriesFirst) {
+            _recoverLoan(3, 100, 0);
+            _recoverLoan(4, 300, 0);
+            (burned, covered) = _writeDown(5, 60);
+        } else {
+            (burned, covered) = _writeDown(5, 60);
+            _recoverLoan(3, 100, 0);
+            _recoverLoan(4, 300, 0);
+        }
+        assertEq(burned, 20);
+        assertEq(covered, 40);
+
+        pocket.settle(3);
+        pocket.settle(4);
+        _assertAllBacked(3, 4, 5);
+        return (pocket.pocket(3).releasedTotal, pocket.pocket(4).releasedTotal);
+    }
+
     function _stake(uint256 amount) private returns (address lp) {
         lp = makeAddr(string.concat("lp", vm.toString(++stakers)));
 
@@ -469,9 +982,7 @@ contract PocketTest is PipelineTestSetUp {
     }
 
     function _default(uint256 amount) private returns (uint256 moved) {
-        vm.roll(200);
-        vm.prank(address(loanRegistry));
-        return sPlUsd.carveOut(LOAN, amount);
+        return _defaultAt(LOAN, amount, 200);
     }
 
     function _redeemAll(address lp) private {
@@ -482,6 +993,8 @@ contract PocketTest is PipelineTestSetUp {
 
     function _defaultAt(uint256 loanId, uint256 amount, uint256 blockNumber) private returns (uint256 moved) {
         vm.roll(blockNumber);
+        _setOutstanding(loanId, amount);
+        _setStatus(loanId, ILoanRegistry.LoanStatus.Default);
         vm.prank(address(loanRegistry));
         return sPlUsd.carveOut(loanId, amount);
     }
@@ -491,31 +1004,83 @@ contract PocketTest is PipelineTestSetUp {
         return pocket.cover(amount);
     }
 
-    function _assertAllBacked(uint256 first, uint256 second) private view {
-        PocketUpgradeable.PocketData memory a = pocket.pocket(first);
-        PocketUpgradeable.PocketData memory b = pocket.pocket(second);
-        assertEq(
-            plUsd.balanceOf(address(pocket)),
-            a.held + a.releasedTotal - a.claimedTotal + b.held + b.releasedTotal - b.claimedTotal
-        );
+    function _recover(uint256 principal, uint256 interest) private returns (uint256 freed) {
+        return _recoverLoan(LOAN, principal, interest);
     }
 
-    function _recover(uint256 principal, uint256 interest) private returns (uint256 released) {
+    function _recoverLoan(uint256 loanId, uint256 principal, uint256 interest) private returns (uint256 freed) {
+        _setOutstanding(loanId, outstanding[loanId] - principal);
         if (interest != 0) {
             deal(address(plUsd), address(pocket), plUsd.balanceOf(address(pocket)) + interest, true);
         }
 
         vm.prank(address(minter));
-        return pocket.release(LOAN, principal, interest);
+        return pocket.release(loanId, principal, interest);
+    }
+
+    function _writeDown(uint256 loanId, uint256 amount) private returns (uint256 burned, uint256 covered) {
+        _setOutstanding(loanId, outstanding[loanId] - amount);
+        vm.prank(address(loanRegistry));
+        return pocket.burn(loanId, amount);
+    }
+
+    function _reverse(uint256 loanId, uint256 principal, uint256 freed, uint256 interest) private {
+        _setOutstanding(loanId, outstanding[loanId] + principal);
+        vm.prank(address(minter));
+        pocket.unrelease(loanId, freed, interest);
+    }
+
+    function _setOutstanding(uint256 loanId, uint256 amount) private {
+        outstanding[loanId] = amount;
+        vm.mockCall(address(loanRegistry), abi.encodeCall(ILoanRegistry.outstanding, (loanId)), abi.encode(amount));
+    }
+
+    function _setStatus(uint256 loanId, ILoanRegistry.LoanStatus status) private {
+        vm.mockCall(address(loanRegistry), abi.encodeCall(ILoanRegistry.status, (loanId)), abi.encode(status));
+    }
+
+    function _close(uint256 loanId) private {
+        _setStatus(loanId, ILoanRegistry.LoanStatus.Closed);
     }
 
     function _claim(address holder) private returns (uint256 paid) {
+        return _claim(holder, LOAN);
+    }
+
+    function _claim(address holder, uint256 loanId) private returns (uint256 paid) {
         vm.prank(holder);
-        return pocket.claim(LOAN);
+        return pocket.claim(loanId);
+    }
+
+    function _assertCarvedOut(uint256 index, uint256 loanId, uint256 snapshotBlock, uint256 held) private view {
+        PocketUpgradeable.CarvedOutLoan memory loan = pocket.carvedOut()[index];
+        assertEq(loan.loanId, loanId);
+        assertEq(loan.snapshotBlock, snapshotBlock);
+        assertEq(loan.held, held);
+    }
+
+    function _assertCarvedOutIds(uint256 first, uint256 second, uint256 third) private view {
+        PocketUpgradeable.CarvedOutLoan[] memory loans = pocket.carvedOut();
+        assertEq(loans.length, 3);
+        assertEq(loans[0].loanId, first);
+        assertEq(loans[1].loanId, second);
+        assertEq(loans[2].loanId, third);
+    }
+
+    function _owed(uint256 loanId) private view returns (uint256) {
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(loanId);
+        return pocketData.held + pocketData.reserved + pocketData.releasedTotal - pocketData.claimedTotal;
     }
 
     function _assertBacked() private view {
-        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(LOAN);
-        assertEq(plUsd.balanceOf(address(pocket)), pocketData.held + pocketData.releasedTotal - pocketData.claimedTotal);
+        assertEq(plUsd.balanceOf(address(pocket)), _owed(LOAN));
+    }
+
+    function _assertAllBacked(uint256 first, uint256 second) private view {
+        assertEq(plUsd.balanceOf(address(pocket)), _owed(first) + _owed(second));
+    }
+
+    function _assertAllBacked(uint256 first, uint256 second, uint256 third) private view {
+        assertEq(plUsd.balanceOf(address(pocket)), _owed(first) + _owed(second) + _owed(third));
     }
 }

@@ -342,6 +342,7 @@ contract PipelineTestSetUp is Test {
         loanRegistry.setCapitalWallet(capitalWallet);
         loanRegistry.setMaxFeeBps(maxFeeBps);
         loanRegistry.setMaxResidual(maxResidual);
+        pocket.setLoanRegistry(address(loanRegistry));
         vm.stopPrank();
     }
 

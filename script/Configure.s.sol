@@ -7,6 +7,7 @@ import {Deployments} from "./base/Deployments.sol";
 
 import {PipelineLoanRegistry} from "../src/PipelineLoanRegistry.sol";
 import {PipelineLoanRegistryReader} from "../src/PipelineLoanRegistryReader.sol";
+import {PipelinePocket} from "../src/PipelinePocket.sol";
 import {PipelineSecurityRecordNft} from "../src/PipelineSecurityRecordNft.sol";
 import {StakedPipelineUSD} from "../src/StakedPipelineUSD.sol";
 import {WhitelistRegistry} from "../src/WhitelistRegistry.sol";
@@ -44,6 +45,9 @@ contract Configure is Script, Deployments {
         if (loanRegistryReader.maxResidual() != maxResidual) loanRegistry.setMaxResidual(maxResidual);
         if (stakedPipelineUSD.pocket() != pocket) stakedPipelineUSD.setPocket(pocket);
         if (stakedPipelineUSD.minter() != minter) stakedPipelineUSD.setMinter(minter);
+        if (PipelinePocket(pocket).loanRegistry() != loanRegistryProxy) {
+            PipelinePocket(pocket).setLoanRegistry(loanRegistryProxy);
+        }
         if (securityRecordNft.securityRegistry() != securityRegistry) {
             securityRecordNft.setSecurityRegistry(securityRegistry);
         }

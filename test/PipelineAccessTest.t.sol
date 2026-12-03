@@ -306,6 +306,14 @@ contract PipelineAccessTest is PipelineTestSetUp {
         pocket.burn(0, 0);
     }
 
+    function testFuzz_pocketAdminAccess(address caller) public {
+        vm.assume(caller != admin);
+
+        vm.prank(caller);
+        vm.expectRevert(abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, caller));
+        pocket.setLoanRegistry(caller);
+    }
+
     function testFuzz_pocketPauserAccess(address caller) public {
         vm.assume(caller != pauser);
 
