@@ -371,6 +371,7 @@ contract PocketTest is PipelineTestSetUp {
         _stake(100);
         assertEq(_defaultAt(3, 500, 200), 100);
         vm.roll(201);
+        deal(address(plUsd), address(sPlUsd), 1, true);
         _stake(1_000);
         assertEq(_defaultAt(4, 500, 202), 500);
 

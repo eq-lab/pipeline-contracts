@@ -32,6 +32,8 @@ contract StakedPipelineUSD is
 {
     using SafeERC20 for IERC20;
 
+    uint256 private constant IMPAIRED_FLOOR_DIVISOR = 100;
+
     event CarvedOut(uint256 indexed loanId, uint256 amount, uint256 moved, uint256 snapshotBlock);
     event Pulled(uint256 amount, uint256 pulled);
     event PocketSet(address pocket);
@@ -43,6 +45,7 @@ contract StakedPipelineUSD is
     error StakedPipelineUSDSameValue();
     error StakedPipelineUSDZeroShares();
     error StakedPipelineUSDMaxAssetsExceeded();
+    error StakedPipelineUSDVaultImpaired();
 
     /// @custom:storage-location erc7201:pipeline.storage.StakedPipelineUSD
     struct StakedPipelineUSDStorage {
@@ -134,7 +137,7 @@ contract StakedPipelineUSD is
         whenNotPaused
         returns (uint256 shares)
     {
-        _releaseVestedYield();
+        _releaseForEntry();
         return super.deposit(assets, receiver);
     }
 
@@ -144,7 +147,7 @@ contract StakedPipelineUSD is
         whenNotPaused
         returns (uint256 assets)
     {
-        _releaseVestedYield();
+        _releaseForEntry();
         return super.mint(shares, receiver);
     }
 
@@ -183,6 +186,14 @@ contract StakedPipelineUSD is
         return _held() + _minter.releasableYield();
     }
 
+    function maxDeposit(address) public view override(ERC4626Upgradeable, IERC4626) returns (uint256) {
+        return _entryLimit();
+    }
+
+    function maxMint(address) public view override(ERC4626Upgradeable, IERC4626) returns (uint256) {
+        return _entryLimit();
+    }
+
     function _convertToShares(uint256 assets, Math.Rounding rounding) internal view override returns (uint256) {
         if (totalSupply() == 0) return assets * 10 ** _decimalsOffset();
         return super._convertToShares(assets, rounding);
@@ -209,6 +220,21 @@ contract StakedPipelineUSD is
         IMinter _minter = $.minter;
         if (address(_minter) == address(0)) revert StakedPipelineUSDNotConfigured();
         if (msg.sender != address(_minter)) _minter.releaseYield();
+    }
+
+    function _releaseForEntry() private {
+        _releaseVestedYield();
+        if (_impaired(_held())) revert StakedPipelineUSDVaultImpaired();
+    }
+
+    function _entryLimit() private view returns (uint256) {
+        return _impaired(totalAssets()) ? 0 : type(uint256).max;
+    }
+
+    function _impaired(uint256 vaultAssets) private view returns (bool) {
+        uint256 floorUnit = 10 ** _decimalsOffset() * IMPAIRED_FLOOR_DIVISOR;
+        uint256 supply = totalSupply();
+        return supply >= floorUnit && vaultAssets * floorUnit < supply;
     }
 
     function _held() private view returns (uint256) {
