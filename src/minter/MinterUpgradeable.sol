@@ -5,6 +5,7 @@ import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/Pau
 import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {StorageSlot} from "@openzeppelin/contracts/utils/StorageSlot.sol";
 
@@ -496,6 +497,10 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         return _release(_getMinterStorage());
     }
 
+    function releaseForCarveOut(uint256 amount) external restricted returns (uint256) {
+        return _releaseForDefault(_getMinterStorage(), amount);
+    }
+
     function stakeFee(uint256 loanId, uint256 repaymentId) external whenNotPaused returns (uint256 shares) {
         MinterStorage storage $ = _getMinterStorage();
         Repayment storage record = $.repayments[loanId][repaymentId];
@@ -590,7 +595,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
     function _absorb(MinterStorage storage $, uint256 amount) private {
         if (amount == 0) return;
 
-        _release($);
+        _releaseForLoss($, amount);
         uint256 pulled = $.stakedPlUsd.pull(amount);
         if (pulled > amount) revert MinterPulledMoreThanRequested(amount, pulled);
         if (pulled != 0) _burnPlUsd($, pulled);
@@ -606,15 +611,53 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         emit LossAbsorbed(amount, pulled, covered);
     }
 
-    function _release(MinterStorage storage $) private returns (uint256 due) {
-        YieldVesting.Schedule memory schedule;
-        (schedule, due) = YieldVesting.current($.yieldSchedule, block.timestamp);
-        $.yieldSchedule = schedule;
-        if (due != 0) {
-            $.plUsd.safeTransfer(address($.stakedPlUsd), due);
+    function _release(MinterStorage storage $) private returns (uint256) {
+        (YieldVesting.Schedule memory schedule, uint256 due) = YieldVesting.current($.yieldSchedule, block.timestamp);
+        return _sendYield($, schedule, due);
+    }
 
-            emit YieldReleased(due);
+    function _releaseForLoss(MinterStorage storage $, uint256 amount) private {
+        (YieldVesting.Schedule memory schedule, uint256 due) = YieldVesting.current($.yieldSchedule, block.timestamp);
+        uint256 held = YieldVesting.held(schedule);
+        _releaseEarly($, schedule, due, held, Math.min(amount, held));
+    }
+
+    function _releaseForDefault(MinterStorage storage $, uint256 amount) private returns (uint256) {
+        (YieldVesting.Schedule memory schedule, uint256 due) = YieldVesting.current($.yieldSchedule, block.timestamp);
+        uint256 held = YieldVesting.held(schedule);
+        uint256 vaultAssets = $.stakedPlUsd.totalAssets();
+        uint256 early;
+        if (amount != 0) early = amount < vaultAssets ? held * amount / vaultAssets : held;
+        return _releaseEarly($, schedule, due, held, early);
+    }
+
+    function _releaseEarly(
+        MinterStorage storage $,
+        YieldVesting.Schedule memory schedule,
+        uint256 due,
+        uint256 held,
+        uint256 early
+    ) private returns (uint256) {
+        if (early != 0) {
+            uint256 kept = held - early;
+            schedule.accruing = schedule.accruing * kept / held;
+            schedule.vesting = schedule.vesting * kept / held;
+            schedule.released = YieldVesting.vested(schedule.vesting, block.timestamp);
         }
+        return _sendYield($, schedule, due + held - YieldVesting.held(schedule));
+    }
+
+    function _sendYield(MinterStorage storage $, YieldVesting.Schedule memory schedule, uint256 amount)
+        private
+        returns (uint256)
+    {
+        $.yieldSchedule = schedule;
+        if (amount != 0) {
+            $.plUsd.safeTransfer(address($.stakedPlUsd), amount);
+
+            emit YieldReleased(amount);
+        }
+        return amount;
     }
 
     function _bookYield(MinterStorage storage $, uint256 amount) private {

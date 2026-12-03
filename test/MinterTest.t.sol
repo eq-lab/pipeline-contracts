@@ -5,6 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
+import {IAccessManaged} from "@openzeppelin/contracts/access/manager/IAccessManaged.sol";
 
 import {IDealTokenFactory} from "../src/interfaces/IDealTokenFactory.sol";
 import {DealToken} from "../src/dealTokenFactory/DealToken.sol";
@@ -1451,6 +1452,250 @@ contract MinterTest is PipelineTestSetUp {
         _assertBacked();
     }
 
+    function test_aLossTheHeldYieldCoversLeavesTheVaultAlone() public {
+        _stakedWithHeldYield();
+        vm.warp(YIELD_EPOCH + 3 days);
+        _expense(100, 3);
+
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 1_030);
+        assertEq(minterReader.pendingYield(), 170);
+        assertEq(minterReader.unabsorbedTotal(), 0);
+        _assertSchedule(1, 0, 188, 18);
+
+        vm.warp(YIELD_EPOCH + 33 days / 2);
+        assertEq(minter.releaseYield(), 85);
+        vm.warp(2 * YIELD_EPOCH);
+        assertEq(minter.releaseYield(), 85);
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 1_200);
+        _assertBacked();
+    }
+
+    function test_aLossBeyondTheHeldYieldTakesTheRestFromTheVault() public {
+        _stakedWithHeldYield();
+        vm.warp(YIELD_EPOCH + 3 days);
+        vm.prank(minterOps);
+        minter.correctVaultMint(1_200, _h(3));
+
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 100);
+        assertEq(minterReader.unabsorbedTotal(), 0);
+        assertEq(minterReader.pendingYield(), 0);
+        _assertSchedule(1, 0, 0, 0);
+
+        vm.warp(3 * YIELD_EPOCH);
+        assertEq(minter.releaseYield(), 0);
+    }
+
+    function test_aLossBeyondTheVaultAndItsYieldFallsToThePocketsThenUnabsorbed() public {
+        _stakedWithHeldYield();
+        vm.mockCall(address(pocket), abi.encodeCall(IPocket.cover, (100)), abi.encode(uint256(30)));
+
+        vm.expectEmit(address(minter));
+        emit MinterUpgradeable.LossAbsorbed(1_400, 1_300, 30);
+
+        vm.prank(minterOps);
+        minter.correctVaultMint(1_400, _h(3));
+
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 0);
+        assertEq(minterReader.pendingYield(), 0);
+        assertEq(minterReader.unabsorbedTotal(), 70);
+    }
+
+    function test_aLossShrinksEveryBookingHeldByTheSameShare() public {
+        _stakedWithHeldYield();
+        vm.warp(YIELD_EPOCH + 3 days);
+        _mintYield(100);
+        _expense(185, 4);
+
+        _assertSchedule(1, 50, 150, 15);
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 1_030);
+
+        vm.warp(2 * YIELD_EPOCH);
+        assertEq(minter.releaseYield(), 135);
+        vm.warp(3 * YIELD_EPOCH);
+        assertEq(minter.releaseYield(), 50);
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 1_215);
+        _assertBacked();
+    }
+
+    function test_releaseForCarveOutReleasesTheCarveOutsShareOfTheHeldYield() public {
+        _stakedWithHeldYield();
+        vm.warp(YIELD_EPOCH + YIELD_EPOCH / 2);
+
+        vm.prank(address(loanRegistry));
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, address(loanRegistry))
+        );
+        minter.releaseForCarveOut(920);
+
+        vm.expectEmit(address(minter));
+        emit MinterUpgradeable.YieldReleased(270);
+
+        vm.prank(address(sPlUsd));
+        assertEq(minter.releaseForCarveOut(920), 270);
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 1_270);
+        assertEq(minterReader.pendingYield(), 30);
+
+        vm.prank(minterOps);
+        minter.pause();
+
+        vm.prank(address(sPlUsd));
+        assertEq(minter.releaseForCarveOut(1_270), 30);
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 1_300);
+        assertEq(minterReader.pendingYield(), 0);
+        _assertBacked();
+    }
+
+    function test_aDefaultTakesItsShareOfTheVaultOfTheHeldYield() public {
+        uint256[5][4] memory cases = [
+            [uint256(920), 920, 350, 30, 0],
+            [uint256(1_150), 1_150, 150, 0, 0],
+            [uint256(1_200), 1_200, 100, 0, 0],
+            [uint256(1_500), 1_300, 0, 0, 200]
+        ];
+
+        for (uint256 i; i < cases.length; ++i) {
+            uint256 snapshot = vm.snapshotState();
+            uint256 loan = cases[i][0] * UNIT;
+            (address a,, uint256 loanId) = _stakedWithHeldYield(loan);
+            _midEpoch1(200);
+
+            vm.prank(loanRegistryManager);
+            loanRegistry.setDefault(loanId);
+            assertEq(pocket.pocket(loanId).held, cases[i][1] * UNIT);
+            assertEq(sPlUsd.totalAssets(), cases[i][2] * UNIT);
+            assertEq(minterReader.pendingYield(), cases[i][3] * UNIT);
+            _assertBacked();
+
+            vm.roll(201);
+            vm.prank(loanRegistryManager);
+            loanRegistry.writeDown(loanId, loan);
+            assertEq(loanRegistryReader.unabsorbedTotal(), cases[i][4] * UNIT);
+
+            vm.warp(2 * YIELD_EPOCH + 1);
+            minter.releaseYield();
+            _assertAbout(_worth(a), (cases[i][2] + cases[i][3]) * UNIT);
+            vm.revertToState(snapshot);
+        }
+    }
+
+    function test_aStakeAfterADefaultTakesNoPartOfTheHeldYield() public {
+        (address a,, uint256 loanId) = _stakedWithHeldYield(1_200 * UNIT);
+        _midEpoch1(200);
+        minter.releaseYield();
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.setDefault(loanId);
+        assertEq(sPlUsd.totalAssets(), 100 * UNIT);
+        assertEq(minterReader.pendingYield(), 0);
+
+        vm.roll(201);
+        (address c,) = _wireInLp(UNIT, 5);
+        vm.warp(2 * YIELD_EPOCH + 1);
+        minter.releaseYield();
+
+        _assertAbout(_worth(c), UNIT);
+        _assertAbout(_worth(a), 100 * UNIT);
+        _assertBacked();
+    }
+
+    function test_aGiftToTheVaultBeforeADefaultDoesNotPay() public {
+        (address a,, uint256 loanId) = _stakedWithHeldYield(1_160 * UNIT);
+        address m = _holderOutsideVault(111 * UNIT, 5);
+        _midEpoch1(200);
+
+        vm.prank(m);
+        plUsd.transfer(address(sPlUsd), 11 * UNIT);
+        vm.prank(loanRegistryManager);
+        loanRegistry.setDefault(loanId);
+        assertEq(pocket.pocket(loanId).held, 1_160 * UNIT);
+
+        vm.roll(201);
+        vm.startPrank(m);
+        plUsd.approve(address(sPlUsd), 100 * UNIT);
+        sPlUsd.deposit(100 * UNIT, m);
+        vm.stopPrank();
+        vm.warp(2 * YIELD_EPOCH + 1);
+        minter.releaseYield();
+
+        assertLt(_worth(m) + 10 * UNIT, 111 * UNIT);
+        assertGt(_worth(a), 150 * UNIT);
+        _assertBacked();
+    }
+
+    function test_aStakeJustBeforeADefaultGetsLittleOfTheHeldYield() public {
+        (,, uint256 loanId) = _stakedWithHeldYield(100 * UNIT);
+        address m = _holderOutsideVault(10_000 * UNIT, 5);
+        _midEpoch1(200);
+
+        vm.startPrank(m);
+        plUsd.approve(address(sPlUsd), 10_000 * UNIT);
+        sPlUsd.deposit(10_000 * UNIT, m);
+        vm.stopPrank();
+        vm.prank(loanRegistryManager);
+        loanRegistry.setDefault(loanId);
+
+        vm.roll(201);
+        uint256 shares = sPlUsd.balanceOf(m);
+        vm.prank(m);
+        sPlUsd.redeem(shares, m, m);
+
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(loanId);
+        uint256 claim = pocketData.held * sPlUsd.balanceAt(m, 200) / pocketData.supplyAtSnapshot;
+        uint256 total = plUsd.balanceOf(m) + claim;
+        assertGt(total, 10_000 * UNIT);
+        assertLt(total, 10_002 * UNIT);
+    }
+
+    function test_anExpenseThatWouldEmptyTheVaultTakesTheHeldYieldFirst() public {
+        (address a, address b,) = _stakedWithHeldYield(0);
+        vm.roll(200);
+        vm.warp(YIELD_EPOCH + 3 days);
+        _expense(1_200 * UNIT, 5);
+
+        assertEq(sPlUsd.totalAssets(), 100 * UNIT);
+        assertEq(minterReader.pendingYield(), 0);
+        assertEq(minterReader.unabsorbedTotal(), 0);
+        assertEq(plUsd.balanceOf(b), 1_000 * UNIT);
+        _assertBacked();
+
+        vm.roll(201);
+        (address m,) = _wireInLp(UNIT, 6);
+        _assertAbout(_worth(m), UNIT);
+        _assertAbout(_worth(a), 100 * UNIT);
+    }
+
+    function test_anExpenseTheHeldYieldCoversLeavesTheSharePriceAlone() public {
+        (address a,,) = _stakedWithHeldYield(0);
+        vm.roll(200);
+        vm.warp(YIELD_EPOCH + 3 days);
+        _expense(200 * UNIT, 5);
+
+        assertEq(sPlUsd.totalAssets(), 1_030 * UNIT);
+        _assertAbout(_worth(a), 1_030 * UNIT);
+        assertEq(minterReader.pendingYield(), 70 * UNIT);
+        _assertBacked();
+
+        vm.warp(2 * YIELD_EPOCH + 1);
+        minter.releaseYield();
+        _assertAbout(_worth(a), 1_100 * UNIT);
+    }
+
+    function test_aDefaultTakesTheHeldYieldWithTheMinterPaused() public {
+        (,, uint256 loanId) = _stakedWithHeldYield(1_200 * UNIT);
+        _midEpoch1(200);
+
+        vm.prank(minterOps);
+        minter.pause();
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.setDefault(loanId);
+
+        assertEq(pocket.pocket(loanId).held, 1_200 * UNIT);
+        assertEq(sPlUsd.totalAssets(), 100 * UNIT);
+        assertEq(minterReader.pendingYield(), 0);
+        _assertBacked();
+    }
+
     function test_aLossThatEmptiesTheVaultRefusesStakes() public {
         (, address x, address c) = _emptiedByALoss();
         bytes4 impaired = StakedPipelineUSD.StakedPipelineUSDVaultImpaired.selector;
@@ -1576,6 +1821,36 @@ contract MinterTest is PipelineTestSetUp {
         minter.recordExpense(amount, 0, _h(refN));
     }
 
+    function _stakedWithHeldYield() private {
+        _wireInLp(1_000, 1);
+        vm.warp(10 days);
+        _mintYield(300);
+    }
+
+    function _stakedWithHeldYield(uint256 loan) private returns (address a, address b, uint256 loanId) {
+        (a,) = _wireInLp(1_000 * UNIT, 1);
+        b = _holderOutsideVault(1_000 * UNIT, 2);
+        if (loan != 0) {
+            loanId = _drawLoan(2_000 * UNIT);
+            _disburse(loanId, loan, 3);
+        }
+        vm.warp(10 days);
+        _mintYield(300 * UNIT);
+    }
+
+    function _midEpoch1(uint256 blockNumber) private {
+        vm.roll(blockNumber);
+        vm.warp(YIELD_EPOCH + YIELD_EPOCH / 2);
+    }
+
+    function _assertSchedule(uint256 epoch, uint256 accruing, uint256 vesting, uint256 released) private view {
+        YieldVesting.Schedule memory schedule = minterReader.yieldSchedule();
+        assertEq(schedule.epoch, epoch);
+        assertEq(schedule.accruing, accruing);
+        assertEq(schedule.vesting, vesting);
+        assertEq(schedule.released, released);
+    }
+
     function _emptiedByALoss() private returns (address a, address x, address c) {
         (a,) = _wireInLp(1_000 * UNIT, 1);
         x = _holderOutsideVault(UNIT, 2);
@@ -1619,13 +1894,22 @@ contract MinterTest is PipelineTestSetUp {
         _registerDeal(loanId);
     }
 
+    function _drawLoan(uint256 tranche) private returns (uint256 loanId) {
+        loanId = _drawUnregisteredLoan(tranche);
+        _registerDeal(loanId);
+    }
+
     function _drawUnregisteredLoan() private returns (uint256 loanId) {
+        return _drawUnregisteredLoan(SENIOR_TRANCHE);
+    }
+
+    function _drawUnregisteredLoan(uint256 tranche) private returns (uint256 loanId) {
         ILoanRegistry.ImmutableLoanData memory economics = ILoanRegistry.ImmutableLoanData({
             borrowerRef: _h(9),
-            originalFacilitySize: SENIOR_TRANCHE + 200_000_000,
-            originalSeniorTranche: SENIOR_TRANCHE,
+            originalFacilitySize: tranche + 200_000_000,
+            originalSeniorTranche: tranche,
             originalEquityTranche: 200_000_000,
-            originalOfftakerPrice: SENIOR_TRANCHE + 200_000_000,
+            originalOfftakerPrice: tranche + 200_000_000,
             seniorInterestRate: 100_000,
             originationDate: uint64(vm.getBlockTimestamp()),
             originalMaturityDate: uint64(vm.getBlockTimestamp() + YEAR)

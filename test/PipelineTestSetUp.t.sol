@@ -644,6 +644,11 @@ contract PipelineTestSetUp is Test {
         vm.prank(admin);
         authority.setTargetFunctionRole(address(pocket), selectors, roleId);
 
+        selectors[0] = MinterUpgradeable.releaseForCarveOut.selector;
+
+        vm.prank(admin);
+        authority.setTargetFunctionRole(address(minter), selectors, roleId);
+
         roleId = uint64(bytes8(keccak256("BURNER")));
 
         vm.prank(admin);
