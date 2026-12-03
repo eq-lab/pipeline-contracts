@@ -1051,6 +1051,101 @@ contract MinterTest is PipelineTestSetUp {
         _assertBacked();
     }
 
+    function test_aRecoveryBeforeTheWriteDownKeepsBackWhatTheYoungerPocketLacks() public {
+        (address a,) = _wireInLp(600 * UNIT, 1);
+        address b = _holderOutsideVault(400 * UNIT, 2);
+        (uint256 recovered, uint256 writtenOff) = _twoDefaults(500 * UNIT, 500 * UNIT);
+        assertEq(pocket.exposure(recovered), 400 * UNIT);
+
+        vm.roll(300);
+        _recover(recovered, 500 * UNIT, 0, 5);
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(recovered);
+        assertEq(pocketData.held, 0);
+        assertEq(pocketData.reserved, 400 * UNIT);
+        assertEq(pocket.claimable(recovered, a), 100 * UNIT);
+        _assertBacked();
+
+        vm.roll(301);
+        vm.prank(loanRegistryManager);
+        loanRegistry.writeDown(writtenOff, 500 * UNIT);
+        assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        assertEq(pocket.pocket(recovered).reserved, 0);
+        vm.prank(a);
+        assertEq(pocket.claim(recovered), 100 * UNIT);
+        assertEq(plUsd.balanceOf(b), 400 * UNIT);
+        assertEq(minterReader.unabsorbedTotal(), 0);
+        _assertBacked();
+
+        uint256[2] memory loanIds = [recovered, writtenOff];
+        for (uint256 i; i < loanIds.length; ++i) {
+            vm.prank(loanRegistryManager);
+            loanRegistry.closeDefaulted(loanIds[i], ILoanRegistry.ClosureReason.Default);
+            pocket.settle(loanIds[i]);
+        }
+        assertEq(pocket.carvedOut().length, 0);
+    }
+
+    function test_aPartialRecoveryRefillsAChargeForAnotherLoanFirst() public {
+        (address a,) = _wireInLp(1_000 * UNIT, 1);
+        address b = _holderOutsideVault(200 * UNIT, 2);
+        (uint256 older, uint256 younger) = _twoDefaults(600 * UNIT, 600 * UNIT);
+        assertEq(pocket.pocket(younger).held, 400 * UNIT);
+
+        vm.roll(300);
+        vm.prank(loanRegistryManager);
+        loanRegistry.writeDown(younger, 600 * UNIT);
+        assertEq(pocket.pocket(older).held, 400 * UNIT);
+
+        _recover(older, 300 * UNIT, 0, 5);
+        vm.prank(loanRegistryManager);
+        loanRegistry.writeDown(older, 300 * UNIT);
+        assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        vm.prank(a);
+        assertEq(pocket.claim(older), 100 * UNIT);
+        assertEq(plUsd.balanceOf(b), 200 * UNIT);
+        _assertBacked();
+    }
+
+    function test_reversingARecoveryAfterItsKeptBackPrincipalWasBurned() public {
+        (address a,) = _wireInLp(600 * UNIT, 1);
+        _holderOutsideVault(400 * UNIT, 2);
+        (uint256 recovered, uint256 writtenOff) = _twoDefaults(500 * UNIT, 500 * UNIT);
+
+        vm.roll(300);
+        uint256 repaymentId = _recover(recovered, 500 * UNIT, 10 * UNIT, 5);
+        vm.prank(loanRegistryManager);
+        loanRegistry.writeDown(writtenOff, 500 * UNIT);
+        vm.prank(minterOps);
+        minter.reverseRepay(recovered, repaymentId, _h(6));
+
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(recovered);
+        assertEq(pocketData.held, 100 * UNIT);
+        assertEq(pocketData.reserved, 0);
+        assertEq(pocketData.releasedTotal, 0);
+        assertEq(loanRegistry.outstanding(recovered), 500 * UNIT);
+        assertEq(DealToken(dealTokenFactory.deal(recovered).debt).balanceOf(capitalWallet), 500 * UNIT);
+        assertEq(pocket.claimable(recovered, a), 0);
+        _assertBacked();
+    }
+
+    function test_anExpenseAfterTheRecoveriesDoesNotDependOnWhoSettledBefore() public {
+        uint256 snapshot = vm.snapshotState();
+        (uint256 claimed, uint256 unabsorbed) = _expenseAndRecoveries(false, true);
+        vm.revertToState(snapshot);
+        (uint256 claimedUnsettled, uint256 unabsorbedUnsettled) = _expenseAndRecoveries(false, false);
+
+        assertEq(claimedUnsettled, claimed);
+        assertEq(unabsorbedUnsettled, unabsorbed);
+        assertEq(claimed, 80 * UNIT);
+        assertEq(unabsorbed, 20 * UNIT);
+    }
+
+    function test_anExpenseBeforeTheRecoveriesIsTakenFromTheStakers() public {
+        (uint256 claimed, uint256 unabsorbed) = _expenseAndRecoveries(true, false);
+        assertEq(unabsorbed, 0);
+        _assertAbout(claimed, 60 * UNIT);
+    }
+
     function test_absorbRejectsOverreport() public {
         _wireInLp(500, 1);
         vm.mockCall(address(sPlUsd), abi.encodeCall(IStakedPipelineUSD.pull, (40)), abi.encode(uint256(41)));
@@ -1821,6 +1916,50 @@ contract MinterTest is PipelineTestSetUp {
         minter.recordExpense(amount, 0, _h(refN));
     }
 
+    function _twoDefaults(uint256 olderAmount, uint256 youngerAmount) private returns (uint256 older, uint256 younger) {
+        older = _drawLoan();
+        _disburse(older, olderAmount, 3);
+        younger = _drawLoan();
+        _disburse(younger, youngerAmount, 4);
+        skip(YEAR);
+
+        vm.roll(200);
+        vm.prank(loanRegistryManager);
+        loanRegistry.setDefault(older);
+        vm.roll(201);
+        vm.prank(loanRegistryManager);
+        loanRegistry.setDefault(younger);
+    }
+
+    function _expenseAndRecoveries(bool expenseFirst, bool settleFirst)
+        private
+        returns (uint256 claimed, uint256 unabsorbed)
+    {
+        (address a,) = _wireInLp(150 * UNIT, 1);
+        _holderOutsideVault(50 * UNIT, 2);
+        _holderOutsideVault(20 * UNIT, 5);
+        (uint256 older, uint256 younger) = _twoDefaults(100 * UNIT, 100 * UNIT);
+        assertEq(pocket.pocket(younger).held, 50 * UNIT);
+
+        vm.roll(300);
+        if (expenseFirst) _expense(20 * UNIT, 6);
+        _recover(older, 100 * UNIT, 0, 7);
+        _recover(younger, 30 * UNIT, 0, 8);
+        if (!expenseFirst) {
+            assertEq(pocket.releasable(older), 30 * UNIT);
+            if (settleFirst) assertEq(pocket.settle(older), 30 * UNIT);
+            _expense(20 * UNIT, 6);
+        }
+        vm.prank(loanRegistryManager);
+        loanRegistry.writeDown(younger, 70 * UNIT);
+        pocket.settle(older);
+
+        unabsorbed = loanRegistryReader.unabsorbedTotal() + minterReader.unabsorbedTotal();
+        assertEq(plUsd.totalSupply() + minterReader.pendingFees() - _minterAssets(), unabsorbed);
+        vm.prank(a);
+        claimed = pocket.claim(older);
+    }
+
     function _stakedWithHeldYield() private {
         _wireInLp(1_000, 1);
         vm.warp(10 days);
@@ -2005,11 +2144,14 @@ contract MinterTest is PipelineTestSetUp {
     }
 
     function _assertBacked() private view {
-        uint256 totalAssets = minterReader.bankCash() + minterReader.inFlight() + loanRegistryReader.outstandingTotal();
+        assertEq(plUsd.totalSupply() + minterReader.pendingFees(), _minterAssets());
+    }
+
+    function _minterAssets() private view returns (uint256 totalAssets) {
+        totalAssets = minterReader.bankCash() + minterReader.inFlight() + loanRegistryReader.outstandingTotal();
         address[] memory custodians = minterReader.custodians();
         for (uint256 i; i < custodians.length; ++i) {
             totalAssets += usdc.balanceOf(custodians[i]);
         }
-        assertEq(plUsd.totalSupply() + minterReader.pendingFees(), totalAssets);
     }
 }
