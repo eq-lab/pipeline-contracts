@@ -194,6 +194,39 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         _assertOpened(1, 10 * UNIT, 100, shares);
     }
 
+    function test_carveOutMovesWhatTheMinterReleasesForIt() public {
+        _stake(user, 10 * UNIT);
+        _vest(2 * UNIT);
+        assertEq(minterReader.pendingYield(), 4 * UNIT);
+
+        vm.roll(150);
+        vm.expectCall(address(minter), abi.encodeCall(MinterUpgradeable.releaseForCarveOut, (13 * UNIT)));
+        vm.prank(address(loanRegistry));
+        uint256 moved = sPlUsd.carveOut(7, 13 * UNIT);
+
+        assertEq(moved, 13 * UNIT);
+        assertEq(plUsd.balanceOf(address(pocket)), 13 * UNIT);
+        assertEq(sPlUsd.totalAssets(), UNIT);
+        assertEq(minterReader.pendingYield(), 0);
+    }
+
+    function test_carveOutHasTheYieldReleasedWithTheMinterPaused() public {
+        _stake(user, 10 * UNIT);
+        _vest(2 * UNIT);
+
+        vm.prank(minterOps);
+        minter.pause();
+
+        vm.roll(150);
+        vm.prank(address(loanRegistry));
+        uint256 moved = sPlUsd.carveOut(7, 25 * UNIT);
+
+        assertEq(moved, 14 * UNIT);
+        assertEq(plUsd.balanceOf(address(pocket)), 14 * UNIT);
+        assertEq(sPlUsd.totalAssets(), 0);
+        assertEq(minterReader.pendingYield(), 0);
+    }
+
     function test_carveOutFreezesShares() public {
         uint256 shares = _stake(user, 100 * UNIT);
         address other = makeAddr("other");
@@ -419,6 +452,7 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         deal(address(plUsd), address(sPlUsd), 3 * UNIT, true);
         assertEq(sPlUsd.totalSupply(), 0);
 
+        vm.expectCall(address(minter), abi.encodeWithSelector(MinterUpgradeable.releaseForCarveOut.selector), 0);
         vm.prank(address(loanRegistry));
         assertEq(sPlUsd.carveOut(7, 25 * UNIT), 0);
 

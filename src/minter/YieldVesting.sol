@@ -34,7 +34,11 @@ library YieldVesting {
     function pending(Schedule memory schedule, uint256 timestamp) internal pure returns (uint256) {
         uint256 due;
         (schedule, due) = current(schedule, timestamp);
-        return schedule.accruing + schedule.vesting - schedule.released + due;
+        return held(schedule) + due;
+    }
+
+    function held(Schedule memory schedule) internal pure returns (uint256) {
+        return schedule.accruing + schedule.vesting - schedule.released;
     }
 
     function vested(uint256 vesting, uint256 timestamp) internal pure returns (uint256) {

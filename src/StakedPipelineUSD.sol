@@ -79,10 +79,16 @@ contract StakedPipelineUSD is
     function carveOut(uint256 loanId, uint256 amount) external restricted returns (uint256 moved) {
         StakedPipelineUSDStorage storage $ = _getStakedPipelineUSDStorage();
         IPocket _pocket = $.pocket;
-        if (address(_pocket) == address(0)) revert StakedPipelineUSDNotConfigured();
+        IMinter _minter = $.minter;
+        if (address(_pocket) == address(0) || address(_minter) == address(0)) {
+            revert StakedPipelineUSDNotConfigured();
+        }
 
         uint256 supply = totalSupply();
-        if (supply != 0) moved = _sendAssets(address(_pocket), amount);
+        if (supply != 0) {
+            _minter.releaseForCarveOut(amount);
+            moved = _sendAssets(address(_pocket), amount);
+        }
         $.carveOutBlock = block.number;
         _pocket.open(loanId, moved, block.number, supply);
 

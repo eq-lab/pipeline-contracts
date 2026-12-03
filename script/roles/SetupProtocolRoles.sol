@@ -7,6 +7,7 @@ import {Deployments} from "../base/Deployments.sol";
 
 import {AccessManager} from "@openzeppelin/contracts/access/manager/AccessManager.sol";
 import {PipelineLoanRegistry} from "../../src/PipelineLoanRegistry.sol";
+import {MinterUpgradeable} from "../../src/minter/MinterUpgradeable.sol";
 import {PipelinePocket} from "../../src/PipelinePocket.sol";
 import {StakedPipelineUSD} from "../../src/StakedPipelineUSD.sol";
 
@@ -47,6 +48,9 @@ contract SetupProtocolRoles is Script, Deployments {
         bytes4[] memory pocketVaultSelectors = new bytes4[](1);
         pocketVaultSelectors[0] = PipelinePocket.open.selector;
 
+        bytes4[] memory minterVaultSelectors = new bytes4[](1);
+        minterVaultSelectors[0] = MinterUpgradeable.releaseForCarveOut.selector;
+
         vm.startBroadcast();
         accessManager.setTargetFunctionRole(loanRegistry, registrySelectors, PIPELINE_MINTER_ROLE_ID);
         accessManager.setTargetFunctionRole(stakedPipelineUSD, vaultMinterSelectors, PIPELINE_MINTER_ROLE_ID);
@@ -58,6 +62,7 @@ contract SetupProtocolRoles is Script, Deployments {
         accessManager.grantRole(LOAN_REGISTRY_ROLE_ID, loanRegistry, 0);
 
         accessManager.setTargetFunctionRole(pocket, pocketVaultSelectors, STAKED_PLUSD_ROLE_ID);
+        accessManager.setTargetFunctionRole(minter, minterVaultSelectors, STAKED_PLUSD_ROLE_ID);
         accessManager.grantRole(STAKED_PLUSD_ROLE_ID, stakedPipelineUSD, 0);
         vm.stopBroadcast();
     }
