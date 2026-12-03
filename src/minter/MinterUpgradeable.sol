@@ -565,6 +565,10 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         _unpause();
     }
 
+    function releasableYield() external view returns (uint256 due) {
+        (, due) = YieldVesting.current(_getMinterStorage().yieldSchedule, block.timestamp);
+    }
+
     function extsload(bytes32 slot) external view returns (bytes32) {
         return StorageSlot.getBytes32Slot(slot).value;
     }

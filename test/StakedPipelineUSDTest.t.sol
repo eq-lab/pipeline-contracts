@@ -4,6 +4,8 @@ pragma solidity ^0.8.34;
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
+import {ERC4626Upgradeable} from "@openzeppelin/contracts-upgradeable/token/ERC20/extensions/ERC4626Upgradeable.sol";
+import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 
 import {ILoanRegistry} from "../src/interfaces/ILoanRegistry.sol";
 import {MinterUpgradeable} from "../src/minter/MinterUpgradeable.sol";
@@ -89,6 +91,10 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         vm.prank(user);
         vm.expectRevert(abi.encodeWithSelector(PausableUpgradeable.EnforcedPause.selector));
         sPlUsd.mint(1, user);
+
+        vm.prank(user);
+        vm.expectRevert(abi.encodeWithSelector(PausableUpgradeable.EnforcedPause.selector));
+        sPlUsd.mintWithMax(1, 1, user);
 
         vm.prank(user);
         vm.expectRevert(abi.encodeWithSelector(PausableUpgradeable.EnforcedPause.selector));
@@ -245,10 +251,7 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
     }
 
     function test_notConfigured() public {
-        StakedPipelineUSD implementation = new StakedPipelineUSD();
-        bytes memory data =
-            abi.encodeCall(StakedPipelineUSD.initialize, (IERC20(address(plUsd)), address(authority), 6));
-        StakedPipelineUSD bare = StakedPipelineUSD(address(new ERC1967Proxy(address(implementation), data)));
+        StakedPipelineUSD bare = _bareVault();
         bytes4 notConfigured = StakedPipelineUSD.StakedPipelineUSDNotConfigured.selector;
 
         vm.prank(admin);
@@ -261,6 +264,8 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         bare.deposit(UNIT, user);
         vm.expectRevert(notConfigured);
         bare.mint(UNIT, user);
+        vm.expectRevert(notConfigured);
+        bare.mintWithMax(UNIT, UNIT, user);
         vm.expectRevert(notConfigured);
         bare.withdraw(0, user, user);
         vm.expectRevert(notConfigured);
@@ -534,6 +539,139 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         vm.prank(user);
         vm.expectRevert(StakedPipelineUSD.StakedPipelineUSDCarveOutBlock.selector);
         sPlUsd.redeem(UNIT, user, user);
+    }
+
+    function test_viewsPriceWithTheYieldTheCallWouldRelease() public {
+        address holder = makeAddr("holder");
+        uint256 shares = _stake(holder, 1_000 * UNIT);
+        _vest(30 * UNIT);
+
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 1_000 * UNIT);
+        assertEq(sPlUsd.totalAssets(), 1_030 * UNIT);
+        _assertRoundedDown(sPlUsd.convertToAssets(shares), 1_030 * UNIT);
+        _assertRoundedDown(sPlUsd.maxWithdraw(holder), 1_030 * UNIT);
+        assertEq(sPlUsd.previewRedeem(shares), sPlUsd.convertToAssets(shares));
+        assertEq(sPlUsd.previewDeposit(103 * UNIT), sPlUsd.convertToShares(103 * UNIT));
+        assertEq(minterReader.releasableYield(), 30 * UNIT);
+    }
+
+    function test_previewDepositAndPreviewMintMatchTheCall() public {
+        _stake(makeAddr("holder"), 1_000 * UNIT);
+        _vest(30 * UNIT);
+        vm.prank(user);
+        plUsd.approve(address(sPlUsd), type(uint256).max);
+
+        uint256 quoted = sPlUsd.previewDeposit(100 * UNIT);
+        vm.prank(user);
+        assertEq(sPlUsd.deposit(100 * UNIT, user), quoted);
+
+        _vest(30 * UNIT);
+        uint256 shares = 100 * UNIT * SHARE_UNIT;
+        uint256 cost = sPlUsd.previewMint(shares);
+        uint256 before = plUsd.balanceOf(user);
+        vm.prank(user);
+        assertEq(sPlUsd.mint(shares, user), cost);
+        assertEq(plUsd.balanceOf(user), before - cost);
+    }
+
+    function test_previewRedeemPreviewWithdrawAndMaxWithdrawMatchTheCall() public {
+        address holder = makeAddr("holder");
+        uint256 shares = _stake(holder, 1_000 * UNIT);
+        _vest(30 * UNIT);
+
+        uint256 quoted = sPlUsd.previewRedeem(shares / 2);
+        vm.prank(holder);
+        assertEq(sPlUsd.redeem(shares / 2, holder, holder), quoted);
+
+        _vest(30 * UNIT);
+        quoted = sPlUsd.previewWithdraw(100 * UNIT);
+        vm.prank(holder);
+        assertEq(sPlUsd.withdraw(100 * UNIT, holder, holder), quoted);
+
+        _vest(30 * UNIT);
+        uint256 max = sPlUsd.maxWithdraw(holder);
+        uint256 before = plUsd.balanceOf(holder);
+        vm.prank(holder);
+        sPlUsd.withdraw(max, holder, holder);
+        assertEq(plUsd.balanceOf(holder), before + max);
+
+        vm.prank(holder);
+        vm.expectRevert(abi.encodeWithSelector(ERC4626Upgradeable.ERC4626ExceededMaxWithdraw.selector, holder, 1, 0));
+        sPlUsd.withdraw(1, holder, holder);
+    }
+
+    function test_viewsPriceWithWhatTheVaultHoldsBeforeTheMinterIsSet() public {
+        StakedPipelineUSD bare = _bareVault();
+        deal(address(plUsd), address(bare), 5 * UNIT, true);
+
+        assertEq(bare.totalAssets(), 5 * UNIT);
+        assertEq(bare.previewDeposit(UNIT), UNIT * SHARE_UNIT);
+        assertEq(bare.previewMint(UNIT * SHARE_UNIT), UNIT);
+    }
+
+    function test_mintWithMaxTakesOnlyTheCost() public {
+        _stake(makeAddr("holder"), 1_000 * UNIT);
+        _vest(30 * UNIT);
+        uint256 shares = 100 * UNIT * SHARE_UNIT;
+        uint256 cost = sPlUsd.previewMint(shares);
+        assertGt(cost, 100 * UNIT);
+        uint256 max = cost + 5 * UNIT;
+
+        vm.startPrank(user);
+        plUsd.approve(address(sPlUsd), max);
+        assertEq(sPlUsd.mintWithMax(shares, max, user), cost);
+        vm.stopPrank();
+
+        assertEq(sPlUsd.balanceOf(user), shares);
+        assertEq(plUsd.balanceOf(user), 1_000 * UNIT - cost);
+        assertEq(plUsd.allowance(user, address(sPlUsd)), 5 * UNIT);
+        assertEq(plUsd.balanceOf(address(sPlUsd)), 1_030 * UNIT + cost);
+    }
+
+    function test_mintWithMaxRefusesACostAboveMax() public {
+        _stake(makeAddr("holder"), 1_000 * UNIT);
+        _vest(30 * UNIT);
+        uint256 shares = 100 * UNIT * SHARE_UNIT;
+        uint256 cost = sPlUsd.previewMint(shares);
+
+        vm.startPrank(user);
+        plUsd.approve(address(sPlUsd), cost);
+        vm.expectRevert(StakedPipelineUSD.StakedPipelineUSDMaxAssetsExceeded.selector);
+        sPlUsd.mintWithMax(shares, cost - 1, user);
+        assertEq(sPlUsd.balanceOf(user), 0);
+
+        assertEq(sPlUsd.mintWithMax(shares, cost, user), cost);
+        vm.stopPrank();
+        assertEq(plUsd.balanceOf(user), 1_000 * UNIT - cost);
+    }
+
+    function test_aMintApprovedForTheQuoteIsRefusedOnceMoreYieldVests() public {
+        _stake(makeAddr("holder"), 1_000 * UNIT);
+        _vest(30 * UNIT);
+        uint256 shares = 100 * UNIT * SHARE_UNIT;
+        uint256 quote = sPlUsd.previewMint(shares);
+
+        skip(1);
+        uint256 cost = sPlUsd.previewMint(shares);
+        assertGt(cost, quote);
+
+        vm.startPrank(user);
+        plUsd.approve(address(sPlUsd), quote);
+        vm.expectRevert(
+            abi.encodeWithSelector(IERC20Errors.ERC20InsufficientAllowance.selector, address(sPlUsd), quote, cost)
+        );
+        sPlUsd.mint(shares, user);
+
+        plUsd.approve(address(sPlUsd), quote + quote / 100);
+        assertEq(sPlUsd.mintWithMax(shares, quote + quote / 100, user), cost);
+        vm.stopPrank();
+    }
+
+    function _bareVault() private returns (StakedPipelineUSD) {
+        StakedPipelineUSD implementation = new StakedPipelineUSD();
+        bytes memory data =
+            abi.encodeCall(StakedPipelineUSD.initialize, (IERC20(address(plUsd)), address(authority), 6));
+        return StakedPipelineUSD(address(new ERC1967Proxy(address(implementation), data)));
     }
 
     function _redeemAll(address lp) private {

@@ -42,6 +42,7 @@ contract StakedPipelineUSD is
     error StakedPipelineUSDZeroAddress();
     error StakedPipelineUSDSameValue();
     error StakedPipelineUSDZeroShares();
+    error StakedPipelineUSDMaxAssetsExceeded();
 
     /// @custom:storage-location erc7201:pipeline.storage.StakedPipelineUSD
     struct StakedPipelineUSDStorage {
@@ -147,6 +148,11 @@ contract StakedPipelineUSD is
         return super.mint(shares, receiver);
     }
 
+    function mintWithMax(uint256 shares, uint256 maxAssets, address receiver) external returns (uint256 assets) {
+        assets = mint(shares, receiver);
+        if (assets > maxAssets) revert StakedPipelineUSDMaxAssetsExceeded();
+    }
+
     function withdraw(uint256 assets, address receiver, address owner)
         public
         override(ERC4626Upgradeable, IERC4626)
@@ -169,6 +175,12 @@ contract StakedPipelineUSD is
 
     function decimals() public view override(ERC20Upgradeable, ERC4626Upgradeable, IERC20Metadata) returns (uint8) {
         return super.decimals();
+    }
+
+    function totalAssets() public view override(ERC4626Upgradeable, IERC4626) returns (uint256) {
+        IMinter _minter = _getStakedPipelineUSDStorage().minter;
+        if (address(_minter) == address(0)) return _held();
+        return _held() + _minter.releasableYield();
     }
 
     function _convertToShares(uint256 assets, Math.Rounding rounding) internal view override returns (uint256) {
@@ -199,8 +211,12 @@ contract StakedPipelineUSD is
         if (msg.sender != address(_minter)) _minter.releaseYield();
     }
 
+    function _held() private view returns (uint256) {
+        return IERC20(asset()).balanceOf(address(this));
+    }
+
     function _sendAssets(address to, uint256 amount) private returns (uint256 sent) {
-        sent = Math.min(amount, totalAssets());
+        sent = Math.min(amount, _held());
         if (sent != 0) _transferAssets(to, sent);
     }
 
