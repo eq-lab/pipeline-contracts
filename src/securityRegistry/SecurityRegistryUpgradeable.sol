@@ -35,6 +35,13 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
     );
     event RecordAttested(uint256 indexed loanId, uint256 indexed recordId, address attestedBy);
     event RecordReleased(uint256 indexed loanId, uint256 indexed recordId, bytes32 reasonHash, bool byConsent);
+    event RecordPaidDown(
+        uint256 indexed loanId,
+        uint256 indexed recordId,
+        uint256 previousQuantity,
+        uint256 newQuantity,
+        bytes32 evidenceHash
+    );
     event MandateBreach(uint256 indexed loanId, bytes32 evidenceHash);
     event EnforcementStarted(uint256 indexed loanId, uint256 indexed recordId);
     event RecordEnforced(uint256 indexed loanId, uint256 indexed recordId, bytes32 proceedsHash);
@@ -75,6 +82,7 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
     error SecurityRegistryNotFlagged();
     error SecurityRegistryFlagChanged();
     error SecurityRegistryLotEnforcementStarted();
+    error SecurityRegistryNotUsdRecord();
     error SecurityRegistryOnlyRecordNft();
     error SecurityRegistryZeroAddress();
     error SecurityRegistrySameValue();
@@ -209,6 +217,25 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
         _requireOpen(recordData);
         _requireReleasable($, recordData);
         _release($, recordData, reasonHash, false);
+    }
+
+    function payDown(uint256 recordId, uint256 newQuantity, bytes32 evidenceHash) external restricted whenNotPaused {
+        SecurityRegistryStorage storage $ = _getSecurityRegistryStorage();
+        Record storage recordData = _existingRecord($, recordId);
+        if (_isGoods(recordData.protection)) revert SecurityRegistryNotUsdRecord();
+        if (!_counts(recordData.protection)) revert SecurityRegistryNotCounting();
+        _requireStatus(recordData, RecordStatus.Active);
+        uint256 previousQuantity = recordData.referenceQuantity;
+        if (newQuantity >= previousQuantity) revert SecurityRegistryInvalidQuantity();
+
+        recordData.referenceQuantity = newQuantity;
+
+        emit RecordPaidDown(recordData.loanId, recordId, previousQuantity, newQuantity, evidenceHash);
+        if (newQuantity == 0) {
+            _release($, recordData, evidenceHash, false);
+        } else {
+            _updateMarginCall($, recordData.loanId);
+        }
     }
 
     function reportMandateBreach(uint256 loanId, bytes32 evidenceHash) external restricted whenNotPaused {
@@ -408,19 +435,6 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
 
     function extensionConsents(uint256 loanId) external view returns (bytes32[] memory) {
         return _getSecurityRegistryStorage().extensionConsents[loanId];
-    }
-
-    function collateralValue(uint256 loanId) external view returns (uint256 value) {
-        (value,) = _valuation(_getSecurityRegistryStorage(), loanId, 0, 0);
-    }
-
-    function coverage(uint256 loanId) external view returns (uint32) {
-        SecurityRegistryStorage storage $ = _getSecurityRegistryStorage();
-        uint256 debt = _loanDebt($, loanId);
-        if (debt == 0) return type(uint32).max;
-
-        (uint256 value,) = _valuation($, loanId, 0, 0);
-        return _coverageBps(debt, value);
     }
 
     function _setLoanRegistry(SecurityRegistryStorage storage $, address newLoanRegistry) private {
@@ -723,10 +737,6 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
         if (debt == 0) return 0;
         if (value == 0) return type(uint32).max;
         return _toBps(Math.ceilDiv(debt * BPS_ONE, value));
-    }
-
-    function _coverageBps(uint256 debt, uint256 value) private pure returns (uint32) {
-        return _toBps(value * BPS_ONE / debt);
     }
 
     function _toBps(uint256 bps) private pure returns (uint32) {

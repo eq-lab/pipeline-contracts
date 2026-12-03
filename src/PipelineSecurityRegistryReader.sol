@@ -72,7 +72,15 @@ contract PipelineSecurityRegistryReader {
         }
     }
 
-    function coverageDetail(uint256 loanId) external view returns (CoverageDetail memory detail) {
+    function collateralValue(uint256 loanId) external view returns (uint256) {
+        return coverageDetail(loanId).value;
+    }
+
+    function coverage(uint256 loanId) external view returns (uint32) {
+        return coverageDetail(loanId).coverageBps;
+    }
+
+    function coverageDetail(uint256 loanId) public view returns (CoverageDetail memory detail) {
         ISecurityRegistry.Terms memory loanTerms = securityRegistry.terms(loanId);
         uint256[] memory openIds = securityRegistry.recordIds(loanId);
 

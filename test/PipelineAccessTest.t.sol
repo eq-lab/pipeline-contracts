@@ -415,6 +415,8 @@ contract PipelineAccessTest is PipelineTestSetUp {
         vm.expectRevert(unauthorized);
         securityRegistry.release(0, bytes32(0));
         vm.expectRevert(unauthorized);
+        securityRegistry.payDown(0, 0, bytes32(0));
+        vm.expectRevert(unauthorized);
         securityRegistry.reportMandateBreach(0, bytes32(0));
         vm.expectRevert(unauthorized);
         securityRegistry.startEnforcement(0);
