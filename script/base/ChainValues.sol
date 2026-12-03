@@ -110,8 +110,6 @@ contract ChainValues {
 
         values[HOODI_CHAIN_ID]["SecurityInspectionOperator"] =
             bytes32(uint256(uint160(0xFE1748f511583f6c9349f672593E6312BeDfcE40)));
-        values[HOODI_CHAIN_ID]["SecurityInspectionSecondOperator"] =
-            bytes32(uint256(uint160(0xd3b978148e1Ee61b528354f72b39451c46dCA57C)));
         values[HOODI_CHAIN_ID]["SecurityInspectionOperator__Delay"] = bytes32(uint256(0));
 
         values[HOODI_CHAIN_ID]["SecurityTrustee"] =
@@ -176,8 +174,6 @@ contract ChainValues {
         values[ANVIL_CHAIN_ID]["SecurityValuer"] = bytes32(uint256(uint160(0xa0Ee7A142d267C1f36714E4a8F75612F20a79720)));
         values[ANVIL_CHAIN_ID]["SecurityInspectionOperator"] =
             bytes32(uint256(uint160(0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC)));
-        values[ANVIL_CHAIN_ID]["SecurityInspectionSecondOperator"] =
-            bytes32(uint256(uint160(0x90F79bf6EB2c4f870365E785982E1f101E93b906)));
         values[ANVIL_CHAIN_ID]["SecurityTrustee"] =
             bytes32(uint256(uint160(0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266)));
     }

@@ -71,7 +71,6 @@ contract PipelineTestSetUp is Test {
     address public securityRiskCouncil = makeAddr("securityRiskCouncil");
     address public securityValuer = makeAddr("securityValuer");
     address public securityInspectionOperator = makeAddr("securityInspectionOperator");
-    address public securityInspectionSecondOperator = makeAddr("securityInspectionSecondOperator");
     address public securityTrustee = makeAddr("securityTrustee");
     address public inspector = makeAddr("inspector");
     address public capitalWallet = makeAddr("capitalWallet");
@@ -239,13 +238,11 @@ contract PipelineTestSetUp is Test {
 
         roleId = uint64(bytes8(keccak256("SECURITY_INSPECTION_OPERATOR")));
 
-        selectors = new bytes4[](2);
+        selectors = new bytes4[](1);
         selectors[0] = PipelineSecurityRecordNft.recordInspection.selector;
-        selectors[1] = PipelineSecurityRecordNft.approveInspection.selector;
 
         vm.startPrank(admin);
         authority.grantRole(roleId, securityInspectionOperator, 0);
-        authority.grantRole(roleId, securityInspectionSecondOperator, 0);
         authority.setTargetFunctionRole(address(securityRecordNft), selectors, roleId);
         vm.stopPrank();
 
