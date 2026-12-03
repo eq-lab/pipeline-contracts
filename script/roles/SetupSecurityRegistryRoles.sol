@@ -48,9 +48,8 @@ contract SetupSecurityRegistryRoles is Script, Deployments {
         bytes4[] memory valuerSelectors = new bytes4[](1);
         valuerSelectors[0] = SecurityRegistryUpgradeable.revalue.selector;
 
-        bytes4[] memory operatorSelectors = new bytes4[](2);
+        bytes4[] memory operatorSelectors = new bytes4[](1);
         operatorSelectors[0] = PipelineSecurityRecordNft.recordInspection.selector;
-        operatorSelectors[1] = PipelineSecurityRecordNft.approveInspection.selector;
 
         bytes4[] memory trusteeSelectors = new bytes4[](1);
         trusteeSelectors[0] = SecurityRegistryUpgradeable.recordExtensionConsent.selector;
@@ -62,7 +61,6 @@ contract SetupSecurityRegistryRoles is Script, Deployments {
         address valuer = address(uint160(uint256(valueOf("SecurityValuer", false))));
         uint32 valuerDelay = uint32(uint256(valueOf("SecurityValuer__Delay", true)));
         address operator = address(uint160(uint256(valueOf("SecurityInspectionOperator", false))));
-        address secondOperator = address(uint160(uint256(valueOf("SecurityInspectionSecondOperator", false))));
         uint32 operatorDelay = uint32(uint256(valueOf("SecurityInspectionOperator__Delay", true)));
         address trustee = address(uint160(uint256(valueOf("SecurityTrustee", false))));
         uint32 trusteeDelay = uint32(uint256(valueOf("SecurityTrustee__Delay", true)));
@@ -78,7 +76,6 @@ contract SetupSecurityRegistryRoles is Script, Deployments {
         accessManager.grantRole(SECURITY_VALUER_ROLE_ID, valuer, valuerDelay);
         accessManager.setTargetFunctionRole(recordNft, operatorSelectors, SECURITY_INSPECTION_OPERATOR_ROLE_ID);
         accessManager.grantRole(SECURITY_INSPECTION_OPERATOR_ROLE_ID, operator, operatorDelay);
-        accessManager.grantRole(SECURITY_INSPECTION_OPERATOR_ROLE_ID, secondOperator, operatorDelay);
         accessManager.setTargetFunctionRole(securityRegistry, trusteeSelectors, SECURITY_TRUSTEE_ROLE_ID);
         accessManager.grantRole(SECURITY_TRUSTEE_ROLE_ID, trustee, trusteeDelay);
         vm.stopBroadcast();

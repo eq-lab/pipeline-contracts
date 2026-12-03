@@ -30,13 +30,7 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
         uint256 indexed inspectionId,
         uint256 lotId,
         address inspector,
-        InspectionKind kind
-    );
-    event InspectionApproved(
-        uint256 indexed loanId,
-        uint256 indexed recordId,
-        uint256 indexed inspectionId,
-        address approvedBy,
+        InspectionKind kind,
         int32 varianceReferenceBps,
         int32 variancePreviousBps,
         int32 varianceGradeBps,
@@ -56,8 +50,6 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
     error SecurityRecordNftNotInspector();
     error SecurityRecordNftInvalidInspectionDate();
     error SecurityRecordNftTooManyInspections();
-    error SecurityRecordNftAlreadyApproved();
-    error SecurityRecordNftSameOperator();
     error SecurityRecordNftDirectCallOnly();
 
     /// @custom:storage-location erc7201:pipeline.storage.SecurityRecordNft
@@ -149,63 +141,7 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
         inspectionData.region = newInspection.region;
         inspectionData.certificateNo = newInspection.certificateNo;
 
-        emit InspectionRecorded(
-            context.loanId, recordId, inspectionId, context.lotId, newInspection.inspector, newInspection.kind
-        );
-        _checkCoverage(context.loanId);
-    }
-
-    function approveInspection(uint256 inspectionId) external restricted {
-        _requireDirectCall();
-        SecurityRecordNftStorage storage $ = _getSecurityRecordNftStorage();
-        Inspection storage inspectionData = _existingInspection($, inspectionId);
-        if (inspectionData.approvedBy != address(0)) revert SecurityRecordNftAlreadyApproved();
-        if (inspectionData.enteredBy == msg.sender) revert SecurityRecordNftSameOperator();
-
-        uint256 recordId = inspectionData.recordId;
-        ISecurityRegistry.InspectionContext memory context = _context(recordId);
-        ISecurityRegistry.LatestInspection memory latest = $.securityRegistry.latestInspection(context.lotId);
-
-        uint256 quantity = inspectionData.quantity;
-        uint64 inspectedAt = inspectionData.inspectedAt;
-        (int32 varianceReferenceBps, int32 varianceGradeBps) = _referenceVariances(inspectionData, context);
-        int32 variancePreviousBps;
-        bool becameLatest;
-        if (inspectionData.kind != InspectionKind.SamplingAssay) {
-            bool hasLatest = latest.inspectionId != 0;
-            if (hasLatest) variancePreviousBps = _varianceBps(quantity, latest.quantity);
-            becameLatest = !hasLatest || inspectedAt >= latest.inspectedAt;
-        }
-
-        inspectionData.approvedBy = msg.sender;
-        inspectionData.approvedAt = uint64(block.timestamp);
-        inspectionData.varianceReferenceBps = varianceReferenceBps;
-        inspectionData.variancePreviousBps = variancePreviousBps;
-        inspectionData.varianceGradeBps = varianceGradeBps;
-
-        bool outOfTolerance = _isOutOfTolerance(context, varianceReferenceBps, variancePreviousBps, varianceGradeBps);
-
-        emit InspectionApproved(
-            context.loanId,
-            recordId,
-            inspectionId,
-            msg.sender,
-            varianceReferenceBps,
-            variancePreviousBps,
-            varianceGradeBps,
-            outOfTolerance
-        );
-
-        ISecurityRegistry.RecordStatus status = context.status;
-        bool standsIn =
-            status == ISecurityRegistry.RecordStatus.Released || status == ISecurityRegistry.RecordStatus.Enforced;
-        bool flagged = outOfTolerance && !standsIn;
-        if (flagged) emit RecordFlagged(context.loanId, recordId, inspectionId);
-        uint256 countedRecordId;
-        if (becameLatest || standsIn) countedRecordId = _flagCountedRecord(inspectionData, context, standsIn);
-
-        $.securityRegistry
-            .applyInspection(recordId, inspectionId, inspectedAt, quantity, becameLatest, flagged, countedRecordId);
+        _apply($, inspectionData, context);
     }
 
     function setInspectors(address[] calldata newInspectors) external restricted {
@@ -288,20 +224,67 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
         return _getSecurityRecordNftStorage().securityRegistry.inspectionContext(recordId);
     }
 
-    function _flagCountedRecord(
+    function _apply(
+        SecurityRecordNftStorage storage $,
         Inspection storage inspectionData,
-        ISecurityRegistry.InspectionContext memory context,
-        bool standsIn
-    ) private returns (uint256) {
+        ISecurityRegistry.InspectionContext memory context
+    ) private {
+        uint256 recordId = inspectionData.recordId;
+        uint256 inspectionId = inspectionData.inspectionId;
+        ISecurityRegistry.LatestInspection memory latest = $.securityRegistry.latestInspection(context.lotId);
+
+        uint256 quantity = inspectionData.quantity;
+        uint64 inspectedAt = inspectionData.inspectedAt;
+        (int32 varianceReferenceBps, int32 varianceGradeBps) = _referenceVariances(inspectionData, context);
+        int32 variancePreviousBps;
+        bool becameLatest;
+        if (inspectionData.kind != InspectionKind.SamplingAssay) {
+            bool hasLatest = latest.inspectionId != 0;
+            if (hasLatest) variancePreviousBps = _varianceBps(quantity, latest.quantity);
+            becameLatest = !hasLatest || inspectedAt >= latest.inspectedAt;
+        }
+
+        inspectionData.varianceReferenceBps = varianceReferenceBps;
+        inspectionData.variancePreviousBps = variancePreviousBps;
+        inspectionData.varianceGradeBps = varianceGradeBps;
+
+        bool outOfTolerance = _isOutOfTolerance(context, varianceReferenceBps, variancePreviousBps, varianceGradeBps);
+
+        emit InspectionRecorded(
+            context.loanId,
+            recordId,
+            inspectionId,
+            context.lotId,
+            inspectionData.inspector,
+            inspectionData.kind,
+            varianceReferenceBps,
+            variancePreviousBps,
+            varianceGradeBps,
+            outOfTolerance
+        );
+
+        if (outOfTolerance) emit RecordFlagged(context.loanId, recordId, inspectionId);
+        uint256 countedRecordId;
+        if (becameLatest) countedRecordId = _flagCountedRecord(inspectionData, context);
+
+        $.securityRegistry
+            .applyInspection(
+                recordId, inspectionId, inspectedAt, quantity, becameLatest, outOfTolerance, countedRecordId
+            );
+    }
+
+    function _flagCountedRecord(Inspection storage inspectionData, ISecurityRegistry.InspectionContext memory context)
+        private
+        returns (uint256)
+    {
         uint256 countedRecordId = context.countedRecordId;
         if (countedRecordId == 0 || countedRecordId == inspectionData.recordId) return 0;
 
         ISecurityRegistry.InspectionContext memory counted = _context(countedRecordId);
         if (!counted.goods) return 0;
 
-        (int32 referenceBps, int32 gradeBps) = _referenceVariances(inspectionData, counted);
-        if (!standsIn) gradeBps = 0;
-        if (!_isOutOfTolerance(context, referenceBps, inspectionData.variancePreviousBps, gradeBps)) return 0;
+        (int32 referenceBps,) = _referenceVariances(inspectionData, counted);
+        if (!_isOutOfTolerance(context, referenceBps, inspectionData.variancePreviousBps, 0)) return 0;
 
         emit RecordFlagged(context.loanId, countedRecordId, inspectionData.inspectionId);
         return countedRecordId;

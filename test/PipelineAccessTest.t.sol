@@ -442,7 +442,7 @@ contract PipelineAccessTest is PipelineTestSetUp {
     }
 
     function testFuzz_securityInspectionOperatorAccess(address caller) public {
-        vm.assume(caller != securityInspectionOperator && caller != securityInspectionSecondOperator);
+        vm.assume(caller != securityInspectionOperator);
 
         ISecurityRecordNft.NewInspection memory newInspection;
         bytes memory unauthorized = abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, caller);
@@ -450,8 +450,6 @@ contract PipelineAccessTest is PipelineTestSetUp {
         vm.startPrank(caller);
         vm.expectRevert(unauthorized);
         securityRecordNft.recordInspection(0, newInspection);
-        vm.expectRevert(unauthorized);
-        securityRecordNft.approveInspection(0);
         vm.stopPrank();
     }
 

@@ -68,8 +68,6 @@ interface ISecurityRecordNft {
         uint64 inspectedAt;
         address enteredBy;
         uint64 enteredAt;
-        address approvedBy;
-        uint64 approvedAt;
         int32 varianceReferenceBps;
         int32 variancePreviousBps;
         int32 varianceGradeBps;

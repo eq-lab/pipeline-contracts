@@ -1173,10 +1173,10 @@ contract SecurityRegistryTest is PipelineTestSetUp {
 
         vm.expectEmit(address(securityRecordNft));
         emit PipelineSecurityRecordNft.InspectionRecorded(
-            loanId, blId, 1, lotId, inspector, ISecurityRecordNft.InspectionKind.LoadingTally
+            loanId, blId, 1, lotId, inspector, ISecurityRecordNft.InspectionKind.LoadingTally, 2, 0, 0, false
         );
 
-        uint256 loading = _enter(blId, input);
+        uint256 loading = _inspect(blId, input);
         assertEq(loading, 1);
 
         ISecurityRecordNft.Inspection memory entered = securityRecordNft.inspection(loading);
@@ -1194,39 +1194,24 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(entered.certificateNo, input.certificateNo);
         assertEq(entered.enteredBy, securityInspectionOperator);
         assertEq(entered.enteredAt, START);
-        assertEq(entered.approvedBy, address(0));
-        assertEq(entered.approvedAt, 0);
-        assertEq(entered.varianceReferenceBps, 0);
+        assertEq(entered.varianceReferenceBps, 2);
         assertEq(entered.variancePreviousBps, 0);
         assertEq(entered.varianceGradeBps, 0);
+        assertEq(securityRegistry.record(blId).flaggedBy, 0);
 
         vm.warp(START + DAY);
-
-        vm.expectEmit(address(securityRecordNft));
-        emit PipelineSecurityRecordNft.InspectionApproved(
-            loanId, blId, loading, securityInspectionSecondOperator, 2, 0, 0, false
-        );
-
-        _approve(loading);
-
-        ISecurityRecordNft.Inspection memory approved = securityRecordNft.inspection(loading);
-        assertEq(approved.approvedBy, securityInspectionSecondOperator);
-        assertEq(approved.approvedAt, START + DAY);
-
         vm.prank(address(minter));
         loanRegistry.disburse(loanId, SENIOR);
         _perfect(blId);
         _revalue(blId, 10_000);
         assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
 
-        uint256 discharge = _enter(blId, _certificate(ISecurityRecordNft.InspectionKind.DischargeSurvey, 9_984));
-
         vm.expectEmit(address(securityRecordNft));
-        emit PipelineSecurityRecordNft.InspectionApproved(
-            loanId, blId, discharge, securityInspectionSecondOperator, -16, -18, 0, false
+        emit PipelineSecurityRecordNft.InspectionRecorded(
+            loanId, blId, 2, lotId, inspector, ISecurityRecordNft.InspectionKind.DischargeSurvey, -16, -18, 0, false
         );
 
-        _approve(discharge);
+        uint256 discharge = _inspect(blId, _certificate(ISecurityRecordNft.InspectionKind.DischargeSurvey, 9_984));
         assertEq(securityRegistry.record(blId).flaggedBy, 0);
         assertEq(securityRegistry.collateralValue(loanId), 9_984_000 * UNIT);
 
@@ -1247,23 +1232,29 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         ISecurityRecordNft.NewInspection memory valid =
             _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000);
 
-        _expectEnterRevert(99, valid, SecurityRegistryUpgradeable.SecurityRegistryNonExistentRecord.selector);
+        _expectInspectRevert(99, valid, SecurityRegistryUpgradeable.SecurityRegistryNonExistentRecord.selector);
 
         uint256 cash = _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 1));
-        _expectEnterRevert(cash, valid, PipelineSecurityRecordNft.SecurityRecordNftNotGoodsRecord.selector);
+        _expectInspectRevert(cash, valid, PipelineSecurityRecordNft.SecurityRecordNftNotGoodsRecord.selector);
 
         ISecurityRecordNft.NewInspection memory input =
             _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000);
         input.inspector = makeAddr("notOnThePanel");
-        _expectEnterRevert(recordId, input, PipelineSecurityRecordNft.SecurityRecordNftNotInspector.selector);
+        _expectInspectRevert(recordId, input, PipelineSecurityRecordNft.SecurityRecordNftNotInspector.selector);
 
         input = _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000);
         input.inspectedAt = START + 1;
-        _expectEnterRevert(recordId, input, PipelineSecurityRecordNft.SecurityRecordNftInvalidInspectionDate.selector);
+        _expectInspectRevert(recordId, input, PipelineSecurityRecordNft.SecurityRecordNftInvalidInspectionDate.selector);
 
         uint256 released = _register(loanId, 0, _bl(10));
         _release(released);
-        _expectEnterRevert(released, valid, PipelineSecurityRecordNft.SecurityRecordNftWrongRecordStatus.selector);
+        _expectInspectRevert(released, valid, PipelineSecurityRecordNft.SecurityRecordNftWrongRecordStatus.selector);
+
+        assertEq(securityRecordNft.inspections(recordId).length, 0);
+        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftNonExistentInspection.selector);
+        securityRecordNft.inspection(0);
+        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftNonExistentInspection.selector);
+        securityRecordNft.inspection(1);
     }
 
     function test_inspectionsCapAtSixtyFourPerRecord() public {
@@ -1274,41 +1265,11 @@ contract SecurityRegistryTest is PipelineTestSetUp {
 
         uint256 maxInspections = securityRecordNft.MAX_INSPECTIONS_PER_RECORD();
         for (uint256 i; i < maxInspections; ++i) {
-            _enter(recordId, input);
+            _inspect(recordId, input);
         }
 
-        _expectEnterRevert(recordId, input, PipelineSecurityRecordNft.SecurityRecordNftTooManyInspections.selector);
+        _expectInspectRevert(recordId, input, PipelineSecurityRecordNft.SecurityRecordNftTooManyInspections.selector);
         assertEq(securityRecordNft.inspections(recordId).length, maxInspections);
-    }
-
-    function test_approvalNeedsASecondOperatorAndHappensOnce() public {
-        uint256 loanId = _loanWithTerms();
-        uint256 recordId = _active(loanId, _bl(10_000));
-        _revalue(recordId, 10_000);
-        uint256 inspectionId = _enter(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_000));
-
-        assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
-        assertEq(securityRegistry.record(recordId).flaggedBy, 0);
-
-        vm.prank(securityInspectionOperator);
-        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftSameOperator.selector);
-        securityRecordNft.approveInspection(inspectionId);
-
-        vm.startPrank(securityInspectionSecondOperator);
-        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftNonExistentInspection.selector);
-        securityRecordNft.approveInspection(99);
-        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftNonExistentInspection.selector);
-        securityRecordNft.approveInspection(0);
-
-        securityRecordNft.approveInspection(inspectionId);
-        assertEq(securityRegistry.collateralValue(loanId), 9_000_000 * UNIT);
-
-        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftAlreadyApproved.selector);
-        securityRecordNft.approveInspection(inspectionId);
-        vm.stopPrank();
-
-        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftNonExistentInspection.selector);
-        securityRecordNft.inspection(99);
     }
 
     function test_operatorCallsMustBeDirect() public {
@@ -1321,31 +1282,17 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         authority.execute(
             address(securityRecordNft), abi.encodeCall(PipelineSecurityRecordNft.recordInspection, (recordId, input))
         );
-
-        uint256 inspectionId = _enter(recordId, input);
-
-        vm.prank(securityInspectionOperator);
-        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftDirectCallOnly.selector);
-        authority.execute(
-            address(securityRecordNft), abi.encodeCall(PipelineSecurityRecordNft.approveInspection, (inspectionId))
-        );
-        assertEq(securityRecordNft.inspection(inspectionId).approvedBy, address(0));
+        assertEq(securityRecordNft.inspections(recordId).length, 0);
     }
 
     function test_agentsAndOperatorsKeepToTheirOwnWrites() public {
         uint256 loanId = _loanWithTerms();
         uint256 recordId = _register(loanId, 0, _bl(10));
         ISecurityRecordNft.NewInspection memory input = _certificate(ISecurityRecordNft.InspectionKind.LoadingTally, 10);
-        uint256 inspectionId = _enter(recordId, input);
 
-        bytes memory agentUnauthorized =
-            abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, securityAgent);
-        vm.startPrank(securityAgent);
-        vm.expectRevert(agentUnauthorized);
+        vm.prank(securityAgent);
+        vm.expectRevert(abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, securityAgent));
         securityRecordNft.recordInspection(recordId, input);
-        vm.expectRevert(agentUnauthorized);
-        securityRecordNft.approveInspection(inspectionId);
-        vm.stopPrank();
 
         vm.prank(securityInspectionOperator);
         vm.expectRevert(
@@ -1396,16 +1343,15 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 warehouse = _active(loanId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 9_984));
         _revalue(warehouse, 10_000);
         uint256 lotId = securityRegistry.record(warehouse).lotId;
-        uint256 count = _enter(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_700));
 
         vm.expectEmit(address(securityRecordNft));
-        emit PipelineSecurityRecordNft.InspectionApproved(
-            loanId, warehouse, count, securityInspectionSecondOperator, -284, 0, 0, true
+        emit PipelineSecurityRecordNft.InspectionRecorded(
+            loanId, warehouse, 1, lotId, inspector, ISecurityRecordNft.InspectionKind.StockCount, -284, 0, 0, true
         );
         vm.expectEmit(address(securityRecordNft));
-        emit PipelineSecurityRecordNft.RecordFlagged(loanId, warehouse, count);
+        emit PipelineSecurityRecordNft.RecordFlagged(loanId, warehouse, 1);
 
-        _approve(count);
+        uint256 count = _inspect(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_700));
         assertEq(securityRegistry.record(warehouse).flaggedBy, count);
         assertEq(securityRegistry.collateralValue(loanId), 9_700_000 * UNIT);
 
@@ -1479,11 +1425,8 @@ contract SecurityRegistryTest is PipelineTestSetUp {
             _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_000);
         older.inspectedAt = START;
 
-        uint256 newerId = _enter(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_500));
-        uint256 olderId = _enter(recordId, older);
-
-        _approve(newerId);
-        _approve(olderId);
+        _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_500));
+        uint256 olderId = _inspect(recordId, older);
         assertEq(securityRegistry.collateralValue(loanId), 9_500_000 * UNIT);
 
         ISecurityRecordNft.Inspection memory inspection = securityRecordNft.inspection(olderId);
@@ -1529,60 +1472,22 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         securityRegistry.release(cash, _h(10));
 
         uint32 ltvBps = _expectedLtv(loanId, 6_900_000 * UNIT);
-        uint256 count = _enter(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 8_000));
 
         vm.expectEmit(address(securityRegistry));
         emit SecurityRegistryUpgradeable.MarginCall(loanId, ltvBps, 8_500, START + 7 * DAY);
 
-        _approve(count);
+        uint256 count = _inspect(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 8_000));
         assertEq(_marginCallAt(loanId), START);
         assertEq(securityRegistry.record(warehouse).flaggedBy, count);
-    }
-
-    function test_aCountApprovedAfterAHandoverFlagsTheNewPaper() public {
-        uint256 loanId = _loanWithTerms();
-        (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
-        uint256 count = _enter(blId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 6_000));
-        _handover(blId, warehouse);
-
-        vm.expectEmit(address(securityRecordNft));
-        emit PipelineSecurityRecordNft.InspectionApproved(
-            loanId, blId, count, securityInspectionSecondOperator, -4_000, 0, 0, true
-        );
-
-        assertEq(_approveFlagging(count), _ids(warehouse));
-        assertEq(securityRegistry.record(blId).flaggedBy, 0);
-        assertEq(securityRegistry.record(warehouse).flaggedBy, count);
-
-        PipelineSecurityRegistryReader.CoverageDetail memory detail = securityRegistryReader.coverageDetail(loanId);
-        assertEq(detail.value, 6_000_000 * UNIT);
-        assertEq(detail.flaggedValue, 6_000_000 * UNIT);
-        assertEq(_marginCallAt(loanId), START);
-
-        uint256 next = _register(
-            loanId,
-            securityRegistry.record(warehouse).lotId,
-            _goodsRecord(ISecurityRegistry.Protection.CollateralManagement, 10_000)
-        );
-        _expectHandoverRevert(warehouse, next, SecurityRegistryUpgradeable.SecurityRegistryFlagged.selector);
-        _expectResolveFlagRevert(
-            blId,
-            count,
-            ISecurityRegistry.FlagOutcome.Accepted,
-            SecurityRegistryUpgradeable.SecurityRegistryWrongRecordStatus.selector
-        );
-
-        _resolveFlag(warehouse, count, ISecurityRegistry.FlagOutcome.Accepted);
-        assertEq(securityRegistry.record(warehouse).referenceQuantity, 600 * UNIT);
-        _handover(warehouse, next);
     }
 
     function test_aCountForAPendingPaperFlagsTheCountedOneToo() public {
         uint256 loanId = _loanWithTerms();
         (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
 
-        uint256 survey = _enter(warehouse, _certificate(ISecurityRecordNft.InspectionKind.DischargeSurvey, 6_000));
-        assertEq(_approveFlagging(survey), _ids(warehouse, blId));
+        (uint256 survey, uint256[] memory flagged) =
+            _inspectFlagging(warehouse, _certificate(ISecurityRecordNft.InspectionKind.DischargeSurvey, 6_000));
+        assertEq(flagged, _ids(warehouse, blId));
         assertEq(securityRegistry.record(warehouse).flaggedBy, survey);
         assertEq(securityRegistry.record(blId).flaggedBy, survey);
         assertEq(securityRegistryReader.coverageDetail(loanId).flaggedValue, 6_000_000 * UNIT);
@@ -1601,18 +1506,25 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(securityRegistry.record(blId).flaggedBy, 0);
         assertEq(securityRegistry.collateralValue(loanId), 0);
 
-        uint256 found = _enter(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000));
+        uint256 lotId = securityRegistry.record(blId).lotId;
 
         vm.expectEmit(address(securityRecordNft));
-        emit PipelineSecurityRecordNft.InspectionApproved(
-            loanId, warehouse, found, securityInspectionSecondOperator, 0, type(int32).max, 0, true
+        emit PipelineSecurityRecordNft.InspectionRecorded(
+            loanId,
+            warehouse,
+            empty + 1,
+            lotId,
+            inspector,
+            ISecurityRecordNft.InspectionKind.StockCount,
+            0,
+            type(int32).max,
+            0,
+            true
         );
-        vm.expectEmit(address(securityRecordNft));
-        emit PipelineSecurityRecordNft.RecordFlagged(loanId, warehouse, found);
-        vm.expectEmit(address(securityRecordNft));
-        emit PipelineSecurityRecordNft.RecordFlagged(loanId, blId, found);
 
-        _approve(found);
+        (uint256 found, uint256[] memory flagged) =
+            _inspectFlagging(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000));
+        assertEq(flagged, _ids(warehouse, blId));
         assertEq(securityRegistry.record(blId).flaggedBy, found);
         assertEq(securityRegistry.record(warehouse).flaggedBy, found);
         assertEq(securityRegistry.collateralValue(loanId), 10_000_000 * UNIT);
@@ -1630,14 +1542,15 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _revalue(blId, 10_000);
         uint256 lotId = securityRegistry.record(blId).lotId;
         uint256 receipt = _register(loanId, lotId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 6_000));
-        uint256 survey = _enter(receipt, _certificate(ISecurityRecordNft.InspectionKind.DischargeSurvey, 6_000));
 
         vm.expectEmit(address(securityRecordNft));
-        emit PipelineSecurityRecordNft.InspectionApproved(
-            loanId, receipt, survey, securityInspectionSecondOperator, 0, 0, 0, false
+        emit PipelineSecurityRecordNft.InspectionRecorded(
+            loanId, receipt, 1, lotId, inspector, ISecurityRecordNft.InspectionKind.DischargeSurvey, 0, 0, 0, false
         );
 
-        assertEq(_approveFlagging(survey), _ids(blId));
+        (uint256 survey, uint256[] memory flagged) =
+            _inspectFlagging(receipt, _certificate(ISecurityRecordNft.InspectionKind.DischargeSurvey, 6_000));
+        assertEq(flagged, _ids(blId));
         assertEq(securityRegistry.record(receipt).flaggedBy, 0);
         assertEq(securityRegistry.record(blId).flaggedBy, survey);
 
@@ -1656,20 +1569,19 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 loanId = _loanWithTerms();
         uint256 warehouse = _active(loanId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 10_000));
         _revalue(warehouse, 10_000);
-        uint256 receivable = _register(
-            loanId,
-            securityRegistry.record(warehouse).lotId,
-            _usdRecord(ISecurityRegistry.Protection.AssignedReceivable, 10_500_000)
-        );
-
-        uint256 count = _enter(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 6_000));
+        uint256 lotId = securityRegistry.record(warehouse).lotId;
+        uint256 receivable =
+            _register(loanId, lotId, _usdRecord(ISecurityRegistry.Protection.AssignedReceivable, 10_500_000));
         _handover(warehouse, receivable);
-        assertEq(_approveFlagging(count).length, 0);
+        uint256 next = _register(loanId, lotId, _goodsRecord(ISecurityRegistry.Protection.CollateralManagement, 10_000));
+
+        (, uint256[] memory flagged) =
+            _inspectFlagging(next, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 6_000));
+        assertEq(flagged, _ids(next));
 
         ISecurityRegistry.Record memory recordData = securityRegistry.record(receivable);
         assertEq(recordData.flaggedBy, 0);
         assertEq(recordData.referenceQuantity, 10_500_000 * UNIT);
-        assertEq(securityRegistry.record(warehouse).flaggedBy, 0);
         assertEq(securityRegistry.collateralValue(loanId), 10_500_000 * UNIT);
     }
 
@@ -1690,76 +1602,6 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 assay = _inspect(warehouse, _assay(98_000_000));
         assertEq(securityRegistry.record(warehouse).flaggedBy, assay);
         assertEq(securityRegistry.record(blId).flaggedBy, 0);
-    }
-
-    function test_anAssayOfAPaperClosedSinceEntryFlagsTheCountedOne() public {
-        uint256 loanId = _loanWithTerms();
-        (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
-
-        uint256 assay = _enter(blId, _assay(98_000_000));
-        assertEq(_approveAfterHandover(blId, warehouse, assay), _ids(warehouse));
-        assertEq(securityRegistry.record(warehouse).flaggedBy, assay);
-        assertEq(securityRegistry.record(blId).flaggedBy, 0);
-
-        uint256 next = _register(
-            loanId,
-            securityRegistry.record(warehouse).lotId,
-            _goodsRecord(ISecurityRegistry.Protection.CollateralManagement, 10_000)
-        );
-        _expectHandoverRevert(warehouse, next, SecurityRegistryUpgradeable.SecurityRegistryFlagged.selector);
-    }
-
-    function test_anOffGradeCountOfAPaperClosedSinceEntryFlagsTheCountedOne() public {
-        uint256 loanId = _loanWithTerms();
-        (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
-
-        ISecurityRecordNft.NewInspection memory offGrade =
-            _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000);
-        offGrade.grade = 98_000_000;
-        uint256 count = _enter(blId, offGrade);
-        assertEq(_approveAfterHandover(blId, warehouse, count), _ids(warehouse));
-        assertEq(securityRegistry.record(warehouse).flaggedBy, count);
-    }
-
-    function test_anOlderCountOfAPaperClosedSinceEntryFlagsTheCountedOne() public {
-        uint256 loanId = _loanWithTerms();
-        (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
-
-        vm.warp(START + DAY);
-        _inspect(blId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000));
-        ISecurityRecordNft.NewInspection memory older =
-            _certificate(ISecurityRecordNft.InspectionKind.StockCount, 6_000);
-        older.inspectedAt = START;
-        uint256 olderId = _enter(blId, older);
-        assertEq(_approveAfterHandover(blId, warehouse, olderId), _ids(warehouse));
-
-        PipelineSecurityRegistryReader.CoverageDetail memory detail = securityRegistryReader.coverageDetail(loanId);
-        assertEq(detail.value, 10_000_000 * UNIT);
-        assertEq(detail.flaggedValue, 10_000_000 * UNIT);
-    }
-
-    function test_aCleanInspectionOfAPaperClosedSinceEntryFlagsNothing() public {
-        uint256 loanId = _loanWithTerms();
-        (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
-
-        ISecurityRecordNft.NewInspection memory clean =
-            _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000);
-        clean.grade = 99_900_000;
-        uint256 cleanId = _enter(blId, clean);
-        assertEq(_approveAfterHandover(blId, warehouse, cleanId).length, 0);
-        assertEq(securityRegistry.record(warehouse).flaggedBy, 0);
-    }
-
-    function test_anUngradedCountedPaperTakesNoFlagFromAnAssay() public {
-        uint256 loanId = _loanWithTerms();
-        uint256 blId = _active(loanId, _bl(10_000));
-        ISecurityRegistry.NewRecord memory noGrade = _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 10_000);
-        noGrade.referenceGrade = 0;
-        uint256 ungraded = _register(loanId, securityRegistry.record(blId).lotId, noGrade);
-
-        uint256 assay = _enter(blId, _assay(98_000_000));
-        assertEq(_approveAfterHandover(blId, ungraded, assay).length, 0);
-        assertEq(securityRegistry.record(ungraded).flaggedBy, 0);
     }
 
     function test_aLaterBreachOnAnotherPaperTakesTheFlagOver() public {
@@ -2060,9 +1902,6 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryNotFlagged.selector);
         authority.execute(address(securityRegistry), acceptReviewed);
 
-        vm.prank(securityInspectionSecondOperator);
-        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftAlreadyApproved.selector);
-        securityRecordNft.approveInspection(reviewed);
         assertEq(securityRegistry.record(recordId).referenceQuantity, 1_000 * UNIT);
 
         uint64 ready = START + DAY;
@@ -2077,10 +1916,9 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _releaseWithConsent(released);
 
         uint256 enforced = _active(loanId, _bl(10_000));
-        uint256 count = _enter(enforced, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_000));
+        uint256 count = _inspect(enforced, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_000));
         _setDefault(loanId);
         _startEnforcement(enforced);
-        _approve(count);
         assertEq(securityRegistry.record(enforced).flaggedBy, count);
         _resolveFlag(enforced, count, ISecurityRegistry.FlagOutcome.Escalated);
         _markEnforced(enforced);
@@ -2118,7 +1956,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(panel[0], inspector);
 
         ISecurityRecordNft.NewInspection memory input = _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10);
-        uint256 entered = _enter(recordId, input);
+        uint256 entered = _inspect(recordId, input);
 
         address replacement = makeAddr("replacement");
         panel[0] = replacement;
@@ -2133,11 +1971,11 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(updated.length, 1);
         assertEq(updated[0], replacement);
 
-        _expectEnterRevert(recordId, input, PipelineSecurityRecordNft.SecurityRecordNftNotInspector.selector);
+        _expectInspectRevert(recordId, input, PipelineSecurityRecordNft.SecurityRecordNftNotInspector.selector);
 
         input.inspector = replacement;
-        _enter(recordId, input);
-        _approve(entered);
+        _inspect(recordId, input);
+        assertEq(securityRecordNft.inspection(entered).inspector, inspector);
     }
 
     function test_extensionConsentsAreKeptPerLoan() public {
@@ -2308,9 +2146,12 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertTrue(detail.records[1].stale);
         assertFalse(detail.records[2].stale);
 
-        uint256 count = _enter(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 5_000));
+        ISecurityRecordNft.NewInspection memory atPerfection =
+            _certificate(ISecurityRecordNft.InspectionKind.StockCount, 5_000);
+        atPerfection.inspectedAt = START;
+        _inspect(warehouse, atPerfection);
         assertEq(securityRegistryReader.coverageDetail(loanId).staleValue, 5_000_000 * UNIT);
-        _approve(count);
+        _inspect(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 5_000));
         assertEq(securityRegistryReader.coverageDetail(loanId).staleValue, 0);
 
         vm.warp(START + 61 * DAY + 2);
@@ -2335,7 +2176,6 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _revalue(recordId, 8_000);
         ISecurityRecordNft.NewInspection memory input =
             _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_000);
-        uint256 inspectionId = _enter(recordId, input);
         uint256 flagged = _inspect(recordId, input);
         assertEq(securityRegistry.record(recordId).flaggedBy, flagged);
 
@@ -2349,10 +2189,6 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         securityRecordNft.recordInspection(recordId, input);
 
-        vm.prank(securityInspectionSecondOperator);
-        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-        securityRecordNft.approveInspection(inspectionId);
-
         vm.startPrank(securityRiskCouncil);
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         securityRegistry.resolveFlag(recordId, flagged, ISecurityRegistry.FlagOutcome.Escalated, _h(19));
@@ -2364,7 +2200,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         securityRegistry.recordExtensionConsent(loanId, START, _h(18));
 
-        assertEq(securityRecordNft.inspections(recordId).length, 2);
+        assertEq(securityRecordNft.inspections(recordId).length, 1);
         assertEq(securityRegistryReader.coverageDetail(loanId).value, 7_200_000 * UNIT);
     }
 
@@ -2404,7 +2240,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         vm.expectEmit(address(securityRegistry));
         emit SecurityRegistryUpgradeable.MarginCallCured(otherLoanId, 0);
 
-        _enter(otherRecordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10));
+        _inspect(otherRecordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10));
         assertEq(_marginCallAt(otherLoanId), 0);
     }
 
@@ -2693,12 +2529,15 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         newInspection.grade = grade;
     }
 
-    function _enter(uint256 recordId, ISecurityRecordNft.NewInspection memory newInspection) private returns (uint256) {
+    function _inspect(uint256 recordId, ISecurityRecordNft.NewInspection memory newInspection)
+        private
+        returns (uint256)
+    {
         vm.prank(securityInspectionOperator);
         return securityRecordNft.recordInspection(recordId, newInspection);
     }
 
-    function _expectEnterRevert(
+    function _expectInspectRevert(
         uint256 recordId,
         ISecurityRecordNft.NewInspection memory newInspection,
         bytes4 selector
@@ -2706,19 +2545,6 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         vm.prank(securityInspectionOperator);
         vm.expectRevert(selector);
         securityRecordNft.recordInspection(recordId, newInspection);
-    }
-
-    function _approve(uint256 inspectionId) private {
-        vm.prank(securityInspectionSecondOperator);
-        securityRecordNft.approveInspection(inspectionId);
-    }
-
-    function _inspect(uint256 recordId, ISecurityRecordNft.NewInspection memory newInspection)
-        private
-        returns (uint256 inspectionId)
-    {
-        inspectionId = _enter(recordId, newInspection);
-        _approve(inspectionId);
     }
 
     function _flaggedRecord(uint256 loanId, uint256 tenths) private returns (uint256 recordId, uint256 inspectionId) {
@@ -2785,17 +2611,12 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         );
     }
 
-    function _approveAfterHandover(uint256 blId, uint256 warehouse, uint256 inspectionId)
+    function _inspectFlagging(uint256 recordId, ISecurityRecordNft.NewInspection memory newInspection)
         private
-        returns (uint256[] memory)
+        returns (uint256 inspectionId, uint256[] memory flagged)
     {
-        _handover(blId, warehouse);
-        return _approveFlagging(inspectionId);
-    }
-
-    function _approveFlagging(uint256 inspectionId) private returns (uint256[] memory flagged) {
         vm.recordLogs();
-        _approve(inspectionId);
+        inspectionId = _inspect(recordId, newInspection);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
         flagged = new uint256[](logs.length);
