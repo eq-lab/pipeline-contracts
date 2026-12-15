@@ -3,6 +3,7 @@ pragma solidity ^0.8.34;
 
 contract ChainValues {
     uint256 constant MAINNET_CHAIN_ID = 1;
+    uint256 constant ARBITRUM_CHAIN_ID = 42161;
     uint256 constant SEPOLIA_CHAIN_ID = 11155111;
     uint256 constant HOODI_CHAIN_ID = 560048;
     uint256 constant ANVIL_CHAIN_ID = 31337;
@@ -17,6 +18,7 @@ contract ChainValues {
         _loadChainNames();
         _loadHoodiValues();
         _loadAnvilValues();
+        _loadArbitrumValues();
     }
 
     function nameOf(uint256 chainId) internal view returns (string memory chainName) {
@@ -31,9 +33,46 @@ contract ChainValues {
 
     function _loadChainNames() private {
         chainNames[MAINNET_CHAIN_ID] = "mainnet";
+        chainNames[ARBITRUM_CHAIN_ID] = "arbitrum";
         chainNames[SEPOLIA_CHAIN_ID] = "sepolia";
         chainNames[HOODI_CHAIN_ID] = "hoodi";
         chainNames[ANVIL_CHAIN_ID] = "anvil";
+    }
+
+    function _loadArbitrumValues() private {
+        values[ARBITRUM_CHAIN_ID]["AccessManagerOwner"] =
+            bytes32(uint256(uint160(0xF2Be2DD106474AAd621B6b555FaeBD456674ceb0)));
+        values[ARBITRUM_CHAIN_ID]["Treasury"] = bytes32(uint256(uint160(0xF2Be2DD106474AAd621B6b555FaeBD456674ceb0)));
+        values[ARBITRUM_CHAIN_ID]["Custodian"] = bytes32(uint256(uint160(0xB8475A8900F88E097440663E93d001CFDDB87cc0)));
+
+        values[ARBITRUM_CHAIN_ID]["USDC"] = bytes32(uint256(uint160(0xaf88d065e77c8cC2239327C5EDb3A432268e5831)));
+
+        values[ARBITRUM_CHAIN_ID]["DepositManager__MinDeposit"] = bytes32(uint256(1_000_000));
+        values[ARBITRUM_CHAIN_ID]["DepositManager__RateLimit__TxLimit"] = bytes32(uint256(5_000_000_000_000));
+        values[ARBITRUM_CHAIN_ID]["DepositManager__RateLimit__WindowLimit"] = bytes32(uint256(10_000_000_000_000));
+        values[ARBITRUM_CHAIN_ID]["DepositManager__RateLimit__Window"] = bytes32(uint256(86400));
+        values[ARBITRUM_CHAIN_ID]["DepositManager__RateLimit__Shift"] = bytes32(uint256(0));
+        values[ARBITRUM_CHAIN_ID]["DepositManager__Verifier"] =
+            bytes32(uint256(uint160(0xd3b978148e1Ee61b528354f72b39451c46dCA57C)));
+
+        values[ARBITRUM_CHAIN_ID]["LoanRegistry__erc721Name"] = bytes32(bytes("LoanRegistryName"));
+        values[ARBITRUM_CHAIN_ID]["LoanRegistry__erc721Symbol"] = bytes32(bytes("LRS"));
+        values[ARBITRUM_CHAIN_ID]["LoanRegistry__CapitalWallet"] =
+            bytes32(uint256(uint160(0xF2Be2DD106474AAd621B6b555FaeBD456674ceb0)));
+        values[ARBITRUM_CHAIN_ID]["LoanRegistry__MaxFeeBps"] = bytes32(uint256(5000));
+        values[ARBITRUM_CHAIN_ID]["LoanRegistry__MaxResidual"] = bytes32(uint256(100000000));
+
+        values[ARBITRUM_CHAIN_ID]["StakedPipelineUSD__DecimalsOffset"] = bytes32(uint256(6));
+
+        values[ARBITRUM_CHAIN_ID]["WithdrawalQueue__TokenHolderMCP"] =
+            bytes32(uint256(uint160(0x6830e86a034fB742150A74a4a9FD70308FE4EA3C)));
+        values[ARBITRUM_CHAIN_ID]["WithdrawalQueue__Verifier"] =
+            bytes32(uint256(uint160(0xd3b978148e1Ee61b528354f72b39451c46dCA57C)));
+
+        values[ARBITRUM_CHAIN_ID]["Minter__RateLimit__TxLimit"] = bytes32(uint256(5_000_000_000_000));
+        values[ARBITRUM_CHAIN_ID]["Minter__RateLimit__WindowLimit"] = bytes32(uint256(10_000_000_000_000));
+        values[ARBITRUM_CHAIN_ID]["Minter__RateLimit__Window"] = bytes32(uint256(86400));
+        values[ARBITRUM_CHAIN_ID]["Minter__RateLimit__Shift"] = bytes32(uint256(0));
     }
 
     function _loadHoodiValues() private {

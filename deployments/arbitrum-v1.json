@@ -1,0 +1,58 @@
+{
+  "AccessManager": {
+    "address": "0x12C1215A74fCF3BF3E20D6A115c91f918d6773A6"
+  },
+  "WhitelistRegistry": {
+    "proxy": "0x082Ca35daABD38C33149F017d54B946beA086817",
+    "implementation": "0xd45fa64C8e85f8aa6997BA048d28317E019217FE"
+  },
+  "PipelineUSD": {
+    "proxy": "0x3590589264022279c00532C837ce9ACf0c923dd5",
+    "implementation": "0x91690A54F443C1A51B7c65A3788d316b70Dbd665"
+  },
+  "StakedPipelineUSD": {
+    "proxy": "0xAe7a2aABD2F59eA4cc76e8295eBBBA9fF24B208c",
+    "implementation": "0x79B7E6fA2323Ba3cA74217b6F8fed3eD3e146e4D"
+  },
+  "PipelinePocket": {
+    "proxy": "0x94879aa6A2AC3125b5D62118c954A306C31c0261",
+    "implementation": "0xFcbd2E4F0181D08f8372C87c793258c434b6A2BA"
+  },
+  "PipelineLoanRegistry": {
+    "proxy": "0x6FEAEc68cf6deCBfb55Bea076B37FB46fDd8A8bB",
+    "implementation": "0x512d74cFea399AbD1D2626791da90d43f6Eb847C"
+  },
+  "PipelineLoanRegistryReader": {
+    "address": "0xb755a36418f501ab74371EA819D21C4A05e7E8bD"
+  },
+  "PipelineSecurityRecordNft": {
+    "proxy": "0x8de13B79B0E4C4581F54b2cFC73b6aA652A9FbEA",
+    "implementation": "0xcD5076E7909FA8814c701Ad1bC2bAE025741431e"
+  },
+  "PipelineSecurityRegistry": {
+    "proxy": "0x72d3928E9Dc1B84fF28795F8B6334F3187973ab0",
+    "implementation": "0xd8017c940dBA25dc3ba7971031d593858Af587e3"
+  },
+  "PipelineSecurityRegistryReader": {
+    "address": "0xD754949E721d7E18004F8ef07e10787a652d55b9"
+  },
+  "PipelineDealTokenFactory": {
+    "proxy": "0x8F27570122481D9382bf5448f3B2637B4B4F46B0",
+    "implementation": "0xF7b1319af264716d6a89ec70549F9c823e78D204"
+  },
+  "PipelineMinter": {
+    "proxy": "0x29453d621F65C38fB3b6909Db4686B99E1C93DE4",
+    "implementation": "0x10cE464DBFce7b43E5e4A9379a5aB4221FFb6195"
+  },
+  "PipelineMinterReader": {
+    "address": "0x139a42Bb2E11b3051E82f68C0a81bD65fCac6D1B"
+  },
+  "PipelineDepositManager": {
+    "proxy": "0x7598E27C3cF989d670134F418EDf950C27244721",
+    "implementation": "0x43CF149142dF8C104Ddfd489bfA15D47C9B6AFb0"
+  },
+  "PipelineWithdrawalQueue": {
+    "proxy": "0x7C05B00Ab08F84c3A4b72502D2132Bb98b20E89e",
+    "implementation": "0xD25c3c6db7c84C58AB5C2c73fcA8d20EA29a7EC3"
+  }
+}
