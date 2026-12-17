@@ -4,6 +4,14 @@ pragma solidity ^0.8.34;
 interface IPocket {
     function open(uint256 loanId, uint256 amount, uint256 snapshotBlock, uint256 supplyAtSnapshot) external;
 
+    function openReversal(
+        uint256 loanId,
+        uint256 principal,
+        uint256 amount,
+        uint256 snapshotBlock,
+        uint256 supplyAtSnapshot
+    ) external;
+
     function release(uint256 loanId, uint256 principal, uint256 interest) external returns (uint256 freed);
 
     function unrelease(uint256 loanId, uint256 principal, uint256 interest) external;

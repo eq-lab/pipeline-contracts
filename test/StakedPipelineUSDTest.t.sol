@@ -183,6 +183,29 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         _assertOpened(7, 30 * UNIT, 150, shares);
     }
 
+    function test_carveOutReversal() public {
+        _stake(user, 100 * UNIT);
+        vm.roll(150);
+        vm.prank(address(loanRegistry));
+        sPlUsd.carveOut(7, 30 * UNIT);
+
+        vm.roll(160);
+        uint256 supply = sPlUsd.totalSupply();
+        vm.mockCall(address(loanRegistry), abi.encodeCall(loanRegistry.outstanding, (7)), abi.encode(120 * UNIT));
+        vm.expectCall(address(minter), abi.encodeCall(MinterUpgradeable.releaseForCarveOut, (90 * UNIT)));
+        vm.expectCall(address(pocket), abi.encodeCall(pocket.openReversal, (7, 90 * UNIT, 70 * UNIT, 160, supply)));
+        vm.expectEmit(address(sPlUsd));
+        emit StakedPipelineUSD.CarvedOut(7, 90 * UNIT, 70 * UNIT, 160);
+
+        vm.prank(address(loanRegistry));
+        assertEq(sPlUsd.carveOutReversal(7, 90 * UNIT), 70 * UNIT);
+        assertEq(sPlUsd.totalAssets(), 0);
+
+        vm.prank(user);
+        vm.expectRevert(StakedPipelineUSD.StakedPipelineUSDCarveOutBlock.selector);
+        sPlUsd.redeem(UNIT, user, user);
+    }
+
     function test_carveOutCapsAtTotalAssets() public {
         uint256 shares = _stake(user, 10 * UNIT);
 

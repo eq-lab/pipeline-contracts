@@ -1484,6 +1484,147 @@ contract MinterTest is PipelineTestSetUp {
         _assertBacked();
     }
 
+    function test_aRepaymentReversedAfterTheDefaultIsChargedToTheVault() public {
+        (address a,) = _wireInLp(1_000 * UNIT, 1);
+        address b = _holderOutsideVault(1_000 * UNIT, 2);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 3);
+        uint256 repaymentId = _recover(loanId, 200 * UNIT, 0, 4);
+        _default(loanId);
+
+        vm.prank(minterOps);
+        minter.reverseRepay(loanId, repaymentId, _h(5));
+        uint256 pocketId = pocket.reversalPockets(loanId)[0].pocketId;
+        assertEq(pocket.pocket(loanId).held, 300 * UNIT);
+        assertEq(pocket.pocket(pocketId).held, 200 * UNIT);
+        _assertBacked();
+
+        _writeDown(loanId, 500 * UNIT);
+        assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        _assertAbout(_worth(a), 500 * UNIT);
+        assertEq(plUsd.balanceOf(b), 1_000 * UNIT);
+        _assertBacked();
+    }
+
+    function test_aRepaymentReversedAfterTheDefaultIsRecoveredByWhoeverPaidForIt() public {
+        (address a,) = _wireInLp(1_000 * UNIT, 1);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 3);
+        uint256 repaymentId = _recover(loanId, 200 * UNIT, 0, 4);
+        _default(loanId);
+
+        vm.startPrank(a);
+        sPlUsd.redeem(sPlUsd.balanceOf(a), a, a);
+        vm.stopPrank();
+        (address b,) = _wireInLp(400 * UNIT, 2);
+
+        vm.prank(minterOps);
+        minter.reverseRepay(loanId, repaymentId, _h(5));
+        uint256 pocketId = pocket.reversalPockets(loanId)[0].pocketId;
+
+        vm.roll(vm.getBlockNumber() + 1);
+        _recover(loanId, 200 * UNIT, 0, 6);
+        assertEq(pocket.claimable(loanId, a), 0);
+        vm.prank(b);
+        assertEq(pocket.claim(pocketId), 200 * UNIT);
+
+        _recover(loanId, 300 * UNIT, 0, 7);
+        vm.prank(a);
+        assertEq(pocket.claim(loanId), 300 * UNIT);
+        _assertAbout(_worth(b), 200 * UNIT);
+        _assertBacked();
+    }
+
+    function test_theWholePrincipalReversedAfterADefaultOnInterestIsCovered() public {
+        (address a,) = _wireInLp(1_000 * UNIT, 1);
+        address b = _holderOutsideVault(1_000 * UNIT, 2);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 3);
+        skip(YEAR);
+        uint256 repaymentId = _recover(loanId, 500 * UNIT, 0, 4);
+        _default(loanId);
+        assertEq(pocket.pocket(loanId).held, 0);
+
+        vm.prank(minterOps);
+        minter.reverseRepay(loanId, repaymentId, _h(5));
+        _writeDown(loanId, 500 * UNIT);
+
+        assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        _assertAbout(_worth(a), 500 * UNIT);
+        assertEq(plUsd.balanceOf(b), 1_000 * UNIT);
+        _assertBacked();
+    }
+
+    function test_aRepaymentBookedWithNoHoldersAndReversedAfterARedefaultIsCovered() public {
+        _holderOutsideVault(1_000 * UNIT, 1);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 2);
+        _default(loanId);
+        uint256 repaymentId = _recover(loanId, 200 * UNIT, 0, 3);
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.cure(loanId);
+        (address a,) = _wireInLp(1_000 * UNIT, 4);
+        _default(loanId);
+        assertEq(pocket.pocket(loanId).held, 300 * UNIT);
+
+        vm.prank(minterOps);
+        minter.reverseRepay(loanId, repaymentId, _h(5));
+        _writeDown(loanId, 500 * UNIT);
+        assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        _assertAbout(_worth(a), 500 * UNIT);
+        _assertBacked();
+    }
+
+    function test_aReversedGapFillingRecoveryIsTakenBackFromALaterRelease() public {
+        (address a,) = _wireInLp(300 * UNIT, 1);
+        address b = _holderOutsideVault(200 * UNIT, 2);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 3);
+        _default(loanId);
+        assertEq(pocket.pocket(loanId).held, 300 * UNIT);
+
+        uint256 repaymentId = _recover(loanId, 150 * UNIT, 0, 4);
+        _recover(loanId, 200 * UNIT, 0, 5);
+        assertEq(pocket.claimable(loanId, a), 150 * UNIT);
+
+        vm.prank(minterOps);
+        minter.reverseRepay(loanId, repaymentId, _h(6));
+        assertEq(pocket.pocket(loanId).held, 300 * UNIT);
+        assertEq(pocket.claimable(loanId, a), 0);
+
+        _writeDown(loanId, 300 * UNIT);
+        assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        assertEq(plUsd.balanceOf(b), 200 * UNIT);
+        _assertBacked();
+    }
+
+    function testFuzz_reversedRepaymentsEndAsIfNeverBooked(
+        uint256 staked,
+        uint256 outside,
+        uint256[5] memory principals,
+        uint8 reversed,
+        bool lateFirst
+    ) public {
+        staked = bound(staked, 1 * UNIT, 1_000 * UNIT);
+        outside = bound(outside, 0, 1_000 * UNIT);
+        uint256 disbursed = Math.min(staked + outside, 1_000 * UNIT);
+        uint256 left = disbursed;
+        for (uint256 i; i < principals.length; ++i) {
+            principals[i] = bound(principals[i], 0, left);
+            left -= principals[i];
+        }
+
+        uint256 snapshot = vm.snapshotState();
+        (uint256 paid, uint256 unabsorbed) = _bounces(staked, outside, disbursed, principals, reversed, true, lateFirst);
+        vm.revertToState(snapshot);
+        (uint256 paidControl, uint256 unabsorbedControl) =
+            _bounces(staked, outside, disbursed, principals, reversed, false, lateFirst);
+
+        assertEq(unabsorbed, unabsorbedControl);
+        assertApproxEqAbs(paid, paidControl, 5);
+    }
+
     function test_reversingARecoveryForAPocketWithNoHoldersRestoresTheLoan() public {
         _holderOutsideVault(1_000_000_000, 1);
         uint256 loanId = _drawLoan();
@@ -1914,6 +2055,83 @@ contract MinterTest is PipelineTestSetUp {
     function _expense(uint256 amount, uint256 refN) private {
         vm.prank(minterOps);
         minter.recordExpense(amount, 0, _h(refN));
+    }
+
+    function _bounces(
+        uint256 staked,
+        uint256 outside,
+        uint256 disbursed,
+        uint256[5] memory principals,
+        uint8 reversed,
+        bool booked,
+        bool lateFirst
+    ) private returns (uint256 paid, uint256 unabsorbed) {
+        (address a,) = _wireInLp(staked, 1);
+        if (outside != 0) _holderOutsideVault(outside, 2);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, disbursed, 3);
+
+        uint256[5] memory repaymentIds;
+        for (uint256 i; i < principals.length; ++i) {
+            if (i == 2) _default(loanId);
+            if (principals[i] == 0 || (_isReversed(reversed, i) && !booked)) continue;
+            repaymentIds[i] = _recover(loanId, principals[i], 0, 10 + i);
+        }
+
+        for (uint256 i; i < principals.length; ++i) {
+            uint256 index = lateFirst ? principals.length - 1 - i : i;
+            if (principals[index] == 0 || !_isReversed(reversed, index) || !booked) continue;
+            vm.prank(minterOps);
+            minter.reverseRepay(loanId, repaymentIds[index], _h(20 + index));
+            vm.roll(vm.getBlockNumber() + 1);
+        }
+
+        paid = _claimAll(loanId, a);
+        uint256 left = loanRegistry.outstanding(loanId);
+        if (left != 0) _writeDown(loanId, left);
+        _assertPocketsBacked(loanId);
+
+        return (paid + _worth(a), loanRegistryReader.unabsorbedTotal());
+    }
+
+    function _isReversed(uint8 reversed, uint256 index) private pure returns (bool) {
+        return reversed >> index & 1 != 0;
+    }
+
+    function _claimAll(uint256 loanId, address holder) private returns (uint256 paid) {
+        PocketUpgradeable.ReversalPocket[] memory reversals = pocket.reversalPockets(loanId);
+        vm.startPrank(holder);
+        paid = pocket.claim(loanId);
+        for (uint256 i; i < reversals.length; ++i) {
+            paid += pocket.claim(reversals[i].pocketId);
+        }
+        vm.stopPrank();
+    }
+
+    function _assertPocketsBacked(uint256 loanId) private view {
+        PocketUpgradeable.ReversalPocket[] memory reversals = pocket.reversalPockets(loanId);
+        uint256 owed = _owed(loanId);
+        for (uint256 i; i < reversals.length; ++i) {
+            owed += _owed(reversals[i].pocketId);
+        }
+        assertEq(plUsd.balanceOf(address(pocket)), owed);
+    }
+
+    function _owed(uint256 pocketId) private view returns (uint256) {
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(pocketId);
+        return pocketData.held + pocketData.reserved + pocketData.releasedTotal - pocketData.claimedTotal;
+    }
+
+    function _default(uint256 loanId) private {
+        vm.roll(vm.getBlockNumber() + 1);
+        vm.prank(loanRegistryManager);
+        loanRegistry.setDefault(loanId);
+        vm.roll(vm.getBlockNumber() + 1);
+    }
+
+    function _writeDown(uint256 loanId, uint256 amount) private {
+        vm.prank(loanRegistryManager);
+        loanRegistry.writeDown(loanId, amount);
     }
 
     function _twoDefaults(uint256 olderAmount, uint256 youngerAmount) private returns (uint256 older, uint256 younger) {

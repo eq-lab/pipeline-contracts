@@ -86,7 +86,9 @@ interface ILoanRegistry {
         external
         returns (uint256 repaymentId, bool toPocket);
 
-    function unrecordPayment(uint256 loanId, uint256 repaymentId) external returns (uint256 principal, uint256 interest);
+    function unrecordPayment(uint256 loanId, uint256 repaymentId, bool toPocket)
+        external
+        returns (uint256 principal, uint256 interest);
 
     function rollover(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp) external;
 

@@ -77,22 +77,21 @@ contract StakedPipelineUSD is
     }
 
     function carveOut(uint256 loanId, uint256 amount) external restricted returns (uint256 moved) {
-        StakedPipelineUSDStorage storage $ = _getStakedPipelineUSDStorage();
-        IPocket _pocket = $.pocket;
-        IMinter _minter = $.minter;
-        if (address(_pocket) == address(0) || address(_minter) == address(0)) {
-            revert StakedPipelineUSDNotConfigured();
-        }
-
-        uint256 supply = totalSupply();
-        if (supply != 0) {
-            _minter.releaseForCarveOut(amount);
-            moved = _sendAssets(address(_pocket), amount);
-        }
-        $.carveOutBlock = block.number;
+        IPocket _pocket;
+        uint256 supply;
+        (_pocket, moved, supply) = _moveToPocket(amount);
         _pocket.open(loanId, moved, block.number, supply);
 
         emit CarvedOut(loanId, amount, moved, block.number);
+    }
+
+    function carveOutReversal(uint256 loanId, uint256 principal) external restricted returns (uint256 moved) {
+        IPocket _pocket;
+        uint256 supply;
+        (_pocket, moved, supply) = _moveToPocket(principal);
+        _pocket.openReversal(loanId, principal, moved, block.number, supply);
+
+        emit CarvedOut(loanId, principal, moved, block.number);
     }
 
     function pull(uint256 amount) external restricted returns (uint256 pulled) {
@@ -217,6 +216,22 @@ contract StakedPipelineUSD is
 
     function _decimalsOffset() internal view override returns (uint8) {
         return _getStakedPipelineUSDStorage().decimalsOffset;
+    }
+
+    function _moveToPocket(uint256 amount) private returns (IPocket _pocket, uint256 moved, uint256 supply) {
+        StakedPipelineUSDStorage storage $ = _getStakedPipelineUSDStorage();
+        _pocket = $.pocket;
+        IMinter _minter = $.minter;
+        if (address(_pocket) == address(0) || address(_minter) == address(0)) {
+            revert StakedPipelineUSDNotConfigured();
+        }
+
+        supply = totalSupply();
+        if (supply != 0) {
+            _minter.releaseForCarveOut(amount);
+            moved = _sendAssets(address(_pocket), amount);
+        }
+        $.carveOutBlock = block.number;
     }
 
     function _releaseVestedYield() private {

@@ -227,7 +227,7 @@ contract PipelineAccessTest is PipelineTestSetUp {
 
         vm.prank(caller);
         vm.expectRevert(abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, caller));
-        loanRegistry.unrecordPayment(0, 0);
+        loanRegistry.unrecordPayment(0, 0, false);
     }
 
     function testFuzz_loanRegistryAdminAccess(address caller) public {
@@ -252,6 +252,10 @@ contract PipelineAccessTest is PipelineTestSetUp {
         vm.prank(caller);
         vm.expectRevert(abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, caller));
         sPlUsd.carveOut(0, 0);
+
+        vm.prank(caller);
+        vm.expectRevert(abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, caller));
+        sPlUsd.carveOutReversal(0, 0);
     }
 
     function testFuzz_stakedPlUsdMinterAccess(address caller) public {
@@ -280,6 +284,10 @@ contract PipelineAccessTest is PipelineTestSetUp {
         vm.prank(caller);
         vm.expectRevert(abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, caller));
         pocket.open(0, 0, 0, 0);
+
+        vm.prank(caller);
+        vm.expectRevert(abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, caller));
+        pocket.openReversal(0, 0, 0, 0, 0);
     }
 
     function testFuzz_pocketMinterAccess(address caller) public {
