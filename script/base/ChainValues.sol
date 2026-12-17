@@ -73,6 +73,24 @@ contract ChainValues {
         values[ARBITRUM_CHAIN_ID]["Minter__RateLimit__WindowLimit"] = bytes32(uint256(10_000_000_000_000));
         values[ARBITRUM_CHAIN_ID]["Minter__RateLimit__Window"] = bytes32(uint256(86400));
         values[ARBITRUM_CHAIN_ID]["Minter__RateLimit__Shift"] = bytes32(uint256(0));
+
+        values[ARBITRUM_CHAIN_ID]["Trustee"] = bytes32(uint256(uint160(0x42af1C6Ed0Df2a26B76233948A53A3A262b4375B)));
+        values[ARBITRUM_CHAIN_ID]["Trustee__Delay"] = bytes32(uint256(0));
+
+        values[ARBITRUM_CHAIN_ID]["RiskCouncil"] = bytes32(uint256(uint160(0x0Fa6c2d37fdB5afe472DBa5E23DE81e8ff275B37)));
+        values[ARBITRUM_CHAIN_ID]["RiskCouncil__Delay"] = bytes32(uint256(300));
+
+        values[ARBITRUM_CHAIN_ID]["CashReporter"] =
+            bytes32(uint256(uint160(0x1b40D404D9550e844DF7038B451eFab96D069281)));
+        values[ARBITRUM_CHAIN_ID]["CashReporter__Delay"] = bytes32(uint256(0));
+
+        values[ARBITRUM_CHAIN_ID]["SecurityAgent"] =
+            bytes32(uint256(uint160(0x3791F35aF6570ad398A87565796f521688371625)));
+        values[ARBITRUM_CHAIN_ID]["SecurityAgent__Delay"] = bytes32(uint256(0));
+
+        values[ARBITRUM_CHAIN_ID]["InspectionOperator"] =
+            bytes32(uint256(uint160(0x45106B4363Cd5F9F0A60DEdb96F39Bd3e2975eEf)));
+        values[ARBITRUM_CHAIN_ID]["InspectionOperator__Delay"] = bytes32(uint256(0));
     }
 
     function _loadHoodiValues() private {
@@ -123,37 +141,25 @@ contract ChainValues {
         values[HOODI_CHAIN_ID]["EmergencyRole"] = bytes32(uint256(uint160(0xFE1748f511583f6c9349f672593E6312BeDfcE40)));
         values[HOODI_CHAIN_ID]["EmergencyRole__Delay"] = bytes32(uint256(0));
 
-        values[HOODI_CHAIN_ID]["LoanRegistryManager"] =
-            bytes32(uint256(uint160(0xd3b978148e1Ee61b528354f72b39451c46dCA57C)));
-        values[HOODI_CHAIN_ID]["LoanRegistryManager__Delay"] = bytes32(uint256(0));
-
         values[HOODI_CHAIN_ID]["WhitelistManager"] =
             bytes32(uint256(uint160(0xd3b978148e1Ee61b528354f72b39451c46dCA57C)));
         values[HOODI_CHAIN_ID]["WhitelistManager__Delay"] = bytes32(uint256(0));
 
-        values[HOODI_CHAIN_ID]["MintCaller"] = bytes32(uint256(uint160(0xFE1748f511583f6c9349f672593E6312BeDfcE40)));
-        values[HOODI_CHAIN_ID]["MintCaller__Delay"] = bytes32(uint256(0));
+        values[HOODI_CHAIN_ID]["Trustee"] = bytes32(uint256(uint160(0xd3b978148e1Ee61b528354f72b39451c46dCA57C)));
+        values[HOODI_CHAIN_ID]["Trustee__Delay"] = bytes32(uint256(0));
 
-        values[HOODI_CHAIN_ID]["MinterOps"] = bytes32(uint256(uint160(0xFE1748f511583f6c9349f672593E6312BeDfcE40)));
-        values[HOODI_CHAIN_ID]["MinterOps__Delay"] = bytes32(uint256(0));
+        values[HOODI_CHAIN_ID]["RiskCouncil"] = bytes32(uint256(uint160(0xd3b978148e1Ee61b528354f72b39451c46dCA57C)));
+        values[HOODI_CHAIN_ID]["RiskCouncil__Delay"] = bytes32(uint256(0));
+
+        values[HOODI_CHAIN_ID]["CashReporter"] = bytes32(uint256(uint160(0xFE1748f511583f6c9349f672593E6312BeDfcE40)));
+        values[HOODI_CHAIN_ID]["CashReporter__Delay"] = bytes32(uint256(0));
 
         values[HOODI_CHAIN_ID]["SecurityAgent"] = bytes32(uint256(uint160(0xFE1748f511583f6c9349f672593E6312BeDfcE40)));
         values[HOODI_CHAIN_ID]["SecurityAgent__Delay"] = bytes32(uint256(0));
 
-        values[HOODI_CHAIN_ID]["SecurityRiskCouncil"] =
+        values[HOODI_CHAIN_ID]["InspectionOperator"] =
             bytes32(uint256(uint160(0xFE1748f511583f6c9349f672593E6312BeDfcE40)));
-        values[HOODI_CHAIN_ID]["SecurityRiskCouncil__Delay"] = bytes32(uint256(0));
-
-        values[HOODI_CHAIN_ID]["SecurityValuer"] = bytes32(uint256(uint160(0xFE1748f511583f6c9349f672593E6312BeDfcE40)));
-        values[HOODI_CHAIN_ID]["SecurityValuer__Delay"] = bytes32(uint256(0));
-
-        values[HOODI_CHAIN_ID]["SecurityInspectionOperator"] =
-            bytes32(uint256(uint160(0xFE1748f511583f6c9349f672593E6312BeDfcE40)));
-        values[HOODI_CHAIN_ID]["SecurityInspectionOperator__Delay"] = bytes32(uint256(0));
-
-        values[HOODI_CHAIN_ID]["SecurityTrustee"] =
-            bytes32(uint256(uint160(0xFE1748f511583f6c9349f672593E6312BeDfcE40)));
-        values[HOODI_CHAIN_ID]["SecurityTrustee__Delay"] = bytes32(uint256(0));
+        values[HOODI_CHAIN_ID]["InspectionOperator__Delay"] = bytes32(uint256(0));
     }
 
     function _loadAnvilValues() private {
@@ -203,17 +209,11 @@ contract ChainValues {
         values[ANVIL_CHAIN_ID]["EmergencyRole"] = bytes32(uint256(uint160(0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266)));
         values[ANVIL_CHAIN_ID]["WhitelistManager"] =
             bytes32(uint256(uint160(0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266)));
-        values[ANVIL_CHAIN_ID]["LoanRegistryManager"] =
-            bytes32(uint256(uint160(0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc)));
-        values[ANVIL_CHAIN_ID]["MintCaller"] = bytes32(uint256(uint160(0x976EA74026E726554dB657fA54763abd0C3a0aa9)));
-        values[ANVIL_CHAIN_ID]["MinterOps"] = bytes32(uint256(uint160(0x14dC79964da2C08b23698B3D3cc7Ca32193d9955)));
+        values[ANVIL_CHAIN_ID]["Trustee"] = bytes32(uint256(uint160(0x14dC79964da2C08b23698B3D3cc7Ca32193d9955)));
+        values[ANVIL_CHAIN_ID]["RiskCouncil"] = bytes32(uint256(uint160(0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc)));
+        values[ANVIL_CHAIN_ID]["CashReporter"] = bytes32(uint256(uint160(0x976EA74026E726554dB657fA54763abd0C3a0aa9)));
         values[ANVIL_CHAIN_ID]["SecurityAgent"] = bytes32(uint256(uint160(0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f)));
-        values[ANVIL_CHAIN_ID]["SecurityRiskCouncil"] =
-            bytes32(uint256(uint160(0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266)));
-        values[ANVIL_CHAIN_ID]["SecurityValuer"] = bytes32(uint256(uint160(0xa0Ee7A142d267C1f36714E4a8F75612F20a79720)));
-        values[ANVIL_CHAIN_ID]["SecurityInspectionOperator"] =
+        values[ANVIL_CHAIN_ID]["InspectionOperator"] =
             bytes32(uint256(uint160(0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC)));
-        values[ANVIL_CHAIN_ID]["SecurityTrustee"] =
-            bytes32(uint256(uint160(0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266)));
     }
 }
