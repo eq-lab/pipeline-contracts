@@ -12,10 +12,12 @@ import {SetupProtocolRoles} from "./roles/SetupProtocolRoles.sol";
 import {SetupDepositManagerAdmin} from "./roles/SetupDepositManagerAdmin.sol";
 import {SetupEmergencyRole} from "./roles/SetupEmergencyRole.sol";
 import {SetupWithdrawalQueueManager} from "./roles/SetupWithdrawalQueueManager.sol";
-import {SetupLoanRegistryManager} from "./roles/SetupLoanRegistryManager.sol";
-import {SetupSecurityRegistryRoles} from "./roles/SetupSecurityRegistryRoles.sol";
-import {SetupMinterOperators} from "./roles/SetupMinterOperators.sol";
 import {SetupWhitelistManagerRole} from "./roles/SetupWhitelistManagerRole.sol";
+import {SetupTrustee} from "./roles/SetupTrustee.sol";
+import {SetupRiskCouncil} from "./roles/SetupRiskCouncil.sol";
+import {SetupCashReporter} from "./roles/SetupCashReporter.sol";
+import {SetupSecurityAgent} from "./roles/SetupSecurityAgent.sol";
+import {SetupInspectionOperator} from "./roles/SetupInspectionOperator.sol";
 
 contract RoleSetup is Script, Deployments {
     function run(string memory tag) external {
@@ -26,9 +28,11 @@ contract RoleSetup is Script, Deployments {
         (new SetupDepositManagerAdmin()).run(tag);
         (new SetupEmergencyRole()).run(tag);
         (new SetupWithdrawalQueueManager()).run(tag);
-        (new SetupLoanRegistryManager()).run(tag);
-        (new SetupSecurityRegistryRoles()).run(tag);
-        (new SetupMinterOperators()).run(tag);
         (new SetupWhitelistManagerRole()).run(tag);
+        (new SetupTrustee()).run(tag);
+        (new SetupRiskCouncil()).run(tag);
+        (new SetupCashReporter()).run(tag);
+        (new SetupSecurityAgent()).run(tag);
+        (new SetupInspectionOperator()).run(tag);
     }
 }
