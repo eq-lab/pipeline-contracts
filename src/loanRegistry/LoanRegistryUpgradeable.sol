@@ -314,7 +314,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         emit PaymentRecorded(loanId, repaymentId, repayment, _outstanding(loan));
     }
 
-    function _unrecordPayment(uint256 loanId, uint256 repaymentId)
+    function _unrecordPayment(uint256 loanId, uint256 repaymentId, bool toPocket)
         internal
         whenNotPaused
         returns (uint256 principal, uint256 interest)
@@ -347,6 +347,8 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         totals.offtakerReceived -= repayment.offtakerReceived;
         totals.seniorInterest -= interest;
         totals.interestFees -= repayment.interestFees;
+
+        if (principal != 0 && !toPocket && _paysToPocket($, loanId, loan)) _carveOutReversal($, loanId, principal);
 
         emit PaymentUnrecorded(loanId, repaymentId, _outstanding(loan), interestRestored);
     }
@@ -511,6 +513,11 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
     function _carveOut(LoanRegistryStorage storage $, uint256 loanId, uint256 amount) private returns (uint256 moved) {
         moved = $.stakedPlUsd.carveOut(loanId, amount);
         if (moved > amount) revert LoanRegistryCounterpartOverreported(amount, moved);
+    }
+
+    function _carveOutReversal(LoanRegistryStorage storage $, uint256 loanId, uint256 principal) private {
+        uint256 moved = $.stakedPlUsd.carveOutReversal(loanId, principal);
+        if (moved > principal) revert LoanRegistryCounterpartOverreported(principal, moved);
     }
 
     function _paysToPocket(LoanRegistryStorage storage $, uint256 loanId, MutableLoanData storage loan)

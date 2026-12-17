@@ -39,14 +39,16 @@ contract SetupProtocolRoles is Script, Deployments {
         pocketMinterSelectors[1] = PipelinePocket.unrelease.selector;
         pocketMinterSelectors[2] = PipelinePocket.cover.selector;
 
-        bytes4[] memory vaultRegistrySelectors = new bytes4[](1);
+        bytes4[] memory vaultRegistrySelectors = new bytes4[](2);
         vaultRegistrySelectors[0] = StakedPipelineUSD.carveOut.selector;
+        vaultRegistrySelectors[1] = StakedPipelineUSD.carveOutReversal.selector;
 
         bytes4[] memory pocketRegistrySelectors = new bytes4[](1);
         pocketRegistrySelectors[0] = PipelinePocket.burn.selector;
 
-        bytes4[] memory pocketVaultSelectors = new bytes4[](1);
+        bytes4[] memory pocketVaultSelectors = new bytes4[](2);
         pocketVaultSelectors[0] = PipelinePocket.open.selector;
+        pocketVaultSelectors[1] = PipelinePocket.openReversal.selector;
 
         bytes4[] memory minterVaultSelectors = new bytes4[](1);
         minterVaultSelectors[0] = MinterUpgradeable.releaseForCarveOut.selector;

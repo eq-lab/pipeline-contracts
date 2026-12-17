@@ -23,6 +23,16 @@ contract PipelinePocket is UUPSUpgradeable, AccessManagedUpgradeable, PocketUpgr
         _open(loanId, amount, snapshotBlock, supplyAtSnapshot);
     }
 
+    function openReversal(
+        uint256 loanId,
+        uint256 principal,
+        uint256 amount,
+        uint256 snapshotBlock,
+        uint256 supplyAtSnapshot
+    ) external restricted {
+        _openReversal(loanId, principal, amount, snapshotBlock, supplyAtSnapshot);
+    }
+
     function release(uint256 loanId, uint256 principal, uint256 interest) external restricted returns (uint256 freed) {
         return _release(loanId, principal, interest);
     }

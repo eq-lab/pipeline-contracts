@@ -593,7 +593,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
         emit LoanRegistryUpgradeable.PaymentUnrecorded(loanId, repaymentId, SENIOR_TRANCHE, 0);
 
         vm.prank(address(minter));
-        (uint256 principal, uint256 interest) = loanRegistry.unrecordPayment(loanId, repaymentId);
+        (uint256 principal, uint256 interest) = loanRegistry.unrecordPayment(loanId, repaymentId, false);
         assertEq(principal, 10_000_000);
         assertEq(interest, 40_000_000);
 
@@ -752,25 +752,58 @@ contract LoanRegistryTest is PipelineTestSetUp {
         _assertWithinRounding(_accruedInterest(loanId), _accruedInterest(control), 102);
     }
 
+    function test_unrecordPaymentCarvesOutWhatTheVaultNeverFunded() public {
+        _stake(SENIOR_TRANCHE);
+        uint256 loanId = _drawAndDisburse();
+        uint256 repaymentId = _recordPayment(loanId, _principal(1_000_000));
+        uint256 sameBlockId = _recordPayment(loanId, _principal(2_000_000));
+        uint256 performingId = _recordPayment(loanId, _principal(4_000_000));
+        bytes memory carveOutReversal = abi.encodeCall(IStakedPipelineUSD.carveOutReversal, (loanId, 1_000_000));
+
+        vm.expectCall(address(sPlUsd), abi.encodeWithSelector(IStakedPipelineUSD.carveOutReversal.selector), 2);
+        _unrecordPayment(loanId, performingId);
+        _setDefault(loanId);
+        uint256 recoveryId = _recordPayment(loanId, _principal(1_000_000));
+
+        vm.prank(address(minter));
+        loanRegistry.unrecordPayment(loanId, recoveryId, true);
+
+        vm.mockCall(address(sPlUsd), carveOutReversal, abi.encode(1_000_001));
+        vm.prank(address(minter));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                LoanRegistryUpgradeable.LoanRegistryCounterpartOverreported.selector, 1_000_000, 1_000_001
+            )
+        );
+        loanRegistry.unrecordPayment(loanId, repaymentId, false);
+        vm.clearMockedCalls();
+
+        _unrecordPayment(loanId, repaymentId);
+        assertEq(pocket.reversalPockets(loanId).length, 1);
+        assertEq(pocket.reversalPockets(loanId)[0].outstanding, 1_000_000);
+        assertEq(loanRegistry.outstanding(loanId), SENIOR_TRANCHE - 2_000_000);
+        assertEq(sameBlockId, repaymentId + 1);
+    }
+
     function test_unrecordPaymentReverts() public {
         vm.prank(address(minter));
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryNonExistentLoanId.selector);
-        loanRegistry.unrecordPayment(0, 0);
+        loanRegistry.unrecordPayment(0, 0, false);
 
         uint256 loanId = _drawAndDisburse();
 
         vm.prank(address(minter));
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryNonExistentRepayment.selector);
-        loanRegistry.unrecordPayment(loanId, 0);
+        loanRegistry.unrecordPayment(loanId, 0, false);
 
         uint256 repaymentId = _recordPayment(loanId, _principal(1));
 
         vm.prank(address(minter));
-        loanRegistry.unrecordPayment(loanId, repaymentId);
+        loanRegistry.unrecordPayment(loanId, repaymentId, false);
 
         vm.prank(address(minter));
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryRepaymentAlreadyReversed.selector);
-        loanRegistry.unrecordPayment(loanId, repaymentId);
+        loanRegistry.unrecordPayment(loanId, repaymentId, false);
     }
 
     function test_setDefault() public {
@@ -1452,7 +1485,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
         loanRegistry.recordPayment(loanId, repayment);
 
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-        loanRegistry.unrecordPayment(loanId, 0);
+        loanRegistry.unrecordPayment(loanId, 0, false);
 
         vm.stopPrank();
 
@@ -1596,7 +1629,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
     function _unrecordPayment(uint256 loanId, uint256 repaymentId) private {
         vm.prank(address(minter));
-        loanRegistry.unrecordPayment(loanId, repaymentId);
+        loanRegistry.unrecordPayment(loanId, repaymentId, false);
     }
 
     function _loanAndControl() private returns (uint256 loanId, uint256 control, uint256 start) {

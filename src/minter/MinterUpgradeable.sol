@@ -346,9 +346,10 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
 
     function reverseRepay(uint256 loanId, uint256 repaymentId, bytes32 refHash) external restricted {
         MinterStorage storage $ = _getMinterStorage();
-        (uint256 principal,) = $.loanRegistry.unrecordPayment(loanId, repaymentId);
-
         Repayment storage record = $.repayments[loanId][repaymentId];
+        bool toPocket = record.toPocket;
+        (uint256 principal,) = $.loanRegistry.unrecordPayment(loanId, repaymentId, toPocket);
+
         uint256 fees = record.fees;
         uint256 cash = principal + fees;
         _consumeRef($, refHash);
@@ -359,7 +360,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
             _unbookFee($, record, fees);
         }
 
-        if (record.toPocket) $.pocket.unrelease(loanId, record.released, 0);
+        if (toPocket) $.pocket.unrelease(loanId, principal, 0);
 
         _syncDebt($, loanId);
 

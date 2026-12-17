@@ -621,12 +621,14 @@ contract PipelineTestSetUp is Test {
         vm.prank(admin);
         authority.grantRole(roleId, address(loanRegistry), 0);
 
-        bytes4[] memory selectors = new bytes4[](1);
+        bytes4[] memory selectors = new bytes4[](2);
         selectors[0] = StakedPipelineUSD.carveOut.selector;
+        selectors[1] = StakedPipelineUSD.carveOutReversal.selector;
 
         vm.prank(admin);
         authority.setTargetFunctionRole(address(sPlUsd), selectors, roleId);
 
+        selectors = new bytes4[](1);
         selectors[0] = PipelinePocket.burn.selector;
 
         vm.prank(admin);
@@ -639,12 +641,14 @@ contract PipelineTestSetUp is Test {
         vm.prank(admin);
         authority.grantRole(roleId, address(sPlUsd), 0);
 
-        bytes4[] memory selectors = new bytes4[](1);
+        bytes4[] memory selectors = new bytes4[](2);
         selectors[0] = PipelinePocket.open.selector;
+        selectors[1] = PipelinePocket.openReversal.selector;
 
         vm.prank(admin);
         authority.setTargetFunctionRole(address(pocket), selectors, roleId);
 
+        selectors = new bytes4[](1);
         selectors[0] = MinterUpgradeable.releaseForCarveOut.selector;
 
         vm.prank(admin);
