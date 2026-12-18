@@ -871,6 +871,28 @@ contract LoanRegistryTest is PipelineTestSetUp {
         assertEq(plUsd.balanceOf(address(pocket)), SENIOR_TRANCHE / 2);
     }
 
+    function test_aRedefaultCarvesWhatThePocketDoesNotCover() public {
+        _stake(SENIOR_TRANCHE / 4);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, SENIOR_TRANCHE / 2);
+        _setDefault(loanId);
+        assertEq(pocket.uncovered(loanId), SENIOR_TRANCHE / 4);
+        vm.prank(loanRegistryManager);
+        loanRegistry.cure(loanId);
+
+        vm.roll(vm.getBlockNumber() + 1);
+        deal(address(plUsd), address(sPlUsd), SENIOR_TRANCHE, true);
+
+        vm.expectCall(address(pocket), abi.encodeCall(IPocket.uncovered, (loanId)));
+        vm.expectEmit(address(loanRegistry));
+        emit LoanRegistryUpgradeable.LoanDefaulted(loanId, SENIOR_TRANCHE / 2, SENIOR_TRANCHE / 4);
+        _setDefault(loanId);
+
+        assertEq(pocket.uncovered(loanId), 0);
+        assertEq(pocket.pocket(loanId).held, SENIOR_TRANCHE / 4);
+        assertEq(pocket.reversalPockets(loanId)[0].outstanding, SENIOR_TRANCHE / 4);
+    }
+
     function test_setDefaultReverts() public {
         vm.prank(loanRegistryManager);
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryNonExistentLoanId.selector);

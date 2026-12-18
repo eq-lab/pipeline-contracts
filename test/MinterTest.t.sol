@@ -2121,6 +2121,96 @@ contract MinterTest is PipelineTestSetUp {
         _assertBacked();
     }
 
+    function test_aCuredLoanDefaultedAgainstAnEmptiedVaultIsCarvedOutOnRedefault() public {
+        (,, address c) = _emptiedByALoss();
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 6);
+        _default(loanId);
+        assertFalse(pocket.hasHolders(loanId));
+        vm.prank(loanRegistryManager);
+        loanRegistry.cure(loanId);
+
+        _reopenFor(c, 1_000 * UNIT);
+        _default(loanId);
+        assertEq(pocket.pocket(loanId).held, 500 * UNIT);
+
+        _writeDown(loanId, 500 * UNIT);
+        assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        assertEq(minterReader.unabsorbedTotal(), 0);
+        _assertBacked();
+    }
+
+    function test_aCuredLoanIsToppedUpOnRedefault() public {
+        _wireInLp(300 * UNIT, 1);
+        address c = _holderOutsideVault(1_000 * UNIT, 2);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 3);
+        vm.roll(200);
+        vm.warp(12 * YIELD_EPOCH + 1_000);
+        _default(loanId);
+        assertEq(pocket.uncovered(loanId), 200 * UNIT);
+        vm.prank(loanRegistryManager);
+        loanRegistry.cure(loanId);
+
+        _reopenFor(c, 1_000 * UNIT);
+        _default(loanId);
+        assertEq(pocket.uncovered(loanId), 0);
+        assertEq(pocket.reversalPockets(loanId)[0].outstanding, 200 * UNIT);
+
+        _writeDown(loanId, 300 * UNIT);
+        assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        assertEq(pocket.pocket(loanId).held, 0);
+        assertEq(pocket.pocket(pocket.reversalPockets(loanId)[0].pocketId).held, 200 * UNIT);
+        _assertPocketsBacked(loanId);
+        _assertBacked();
+    }
+
+    function testFuzz_aRedefaultCarvesTheGapAndWriteDownsTakeItBeforeLeavingALoss(
+        uint256 staked,
+        uint256 drawn,
+        uint256 recovered,
+        uint256 repaid,
+        uint256 restaked,
+        uint256 written
+    ) public {
+        staked = bound(staked, 1, 1_000) * UNIT;
+        drawn = bound(drawn, 2, 1_000) * UNIT;
+        restaked = bound(restaked, 1, 1_000) * UNIT;
+        _wireInLp(staked, 1);
+        address c = _holderOutsideVault(drawn + restaked, 2);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, drawn, 3);
+        vm.roll(200);
+        vm.warp(12 * YIELD_EPOCH + 1_000);
+        _default(loanId);
+
+        recovered = bound(recovered, 0, drawn - 1);
+        if (recovered != 0) _recover(loanId, recovered, 0, 4);
+        vm.prank(loanRegistryManager);
+        loanRegistry.cure(loanId);
+        repaid = bound(repaid, 0, drawn - recovered - 1);
+        if (repaid != 0) _recover(loanId, repaid, 0, 5);
+
+        _reopenFor(c, restaked);
+        uint256 gap = pocket.uncovered(loanId);
+        _default(loanId);
+        uint256 left = pocket.uncovered(loanId);
+        assertLe(left, gap);
+        if (left != 0) assertEq(plUsd.balanceOf(address(sPlUsd)), 0);
+
+        uint256 own = pocket.pocket(loanId).held;
+        PocketUpgradeable.ReversalPocket[] memory topUps = pocket.reversalPockets(loanId);
+        for (uint256 i; i < topUps.length; ++i) {
+            own += pocket.pocket(topUps[i].pocketId).held;
+        }
+        written = bound(written, 1, loanRegistry.outstanding(loanId));
+        _writeDown(loanId, written);
+        uint256 unabsorbed = written > own ? written - own : 0;
+        assertEq(loanRegistryReader.unabsorbedTotal(), unabsorbed);
+        _assertPocketsBacked(loanId);
+        assertEq(plUsd.totalSupply() + minterReader.pendingFees(), _minterAssets() + unabsorbed);
+    }
+
     function test_aDefaultThatEmptiesTheVaultRefusesStakes() public {
         _wireInLp(1_000 * UNIT, 1);
         address c = _holderOutsideVault(1_000 * UNIT, 2);
@@ -2376,6 +2466,18 @@ contract MinterTest is PipelineTestSetUp {
         assertEq(sPlUsd.totalAssets(), 0);
         assertGt(sPlUsd.balanceOf(a), 0);
         assertEq(minterReader.unabsorbedTotal(), 0);
+    }
+
+    function _reopenFor(address lp, uint256 amount) private {
+        vm.roll(vm.getBlockNumber() + 1);
+        vm.warp(12 * YIELD_EPOCH + 1_010);
+        _mintYield(100 * UNIT);
+        vm.roll(vm.getBlockNumber() + 1);
+        vm.warp(13 * YIELD_EPOCH + 3 days + 60);
+        vm.startPrank(lp);
+        plUsd.approve(address(sPlUsd), amount);
+        sPlUsd.deposit(amount, lp);
+        vm.stopPrank();
     }
 
     function _worth(address holder) private view returns (uint256) {
