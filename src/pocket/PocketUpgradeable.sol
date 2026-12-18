@@ -228,8 +228,7 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         uint256 supplyAtSnapshot
     ) internal {
         PocketStorage storage $ = _getPocketStorage();
-        PocketData storage pocketData = _openedPocket($, loanId);
-        if (pocketData.supplyAtSnapshot == 0) revert PocketNoHolders(loanId);
+        if (_openedPocket($, loanId).supplyAtSnapshot == 0) revert PocketNoHolders(loanId);
 
         if (amount != 0) {
             uint256[] storage reversals = $.reversalOutstanding[loanId];
@@ -239,7 +238,7 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
 
             emit ReversalPocketOpened(loanId, pocketId);
         }
-        if (amount < principal) _refill($, pocketData, loanId, principal - amount);
+        _refill($, loanId, principal - amount);
     }
 
     function _release(uint256 loanId, uint256 principal, uint256 interest) internal returns (uint256 freed) {
@@ -250,19 +249,33 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         uint256 count = reversals.length;
         uint256[] memory amounts = new uint256[](count + 1);
         uint256 left = principal;
-        for (uint256 i = count; i != 0 && left != 0; --i) {
-            amounts[i] = Math.min(left, reversals[i - 1]);
-            reversals[i - 1] -= amounts[i];
-            left -= amounts[i];
-            _pushRecovery($, loanId, i, amounts[i]);
+        if (count != 0) {
+            uint256 outstanding = $.loanRegistry.outstanding(loanId) + principal - _sum(reversals);
+            amounts[0] = Math.min(left, outstanding - $.pockets[loanId].held);
+            left -= amounts[0];
+            _pushRecovery($, loanId, 0, amounts[0]);
         }
-        amounts[0] = left;
+        for (uint256 i = 1; i <= count && left != 0; ++i) {
+            uint256 amount = Math.min(left, reversals[i - 1] - $.pockets[_pocketId(loanId, i)].held);
+            amounts[i] = amount;
+            reversals[i - 1] -= amount;
+            left -= amount;
+            _pushRecovery($, loanId, i, amount);
+        }
+        for (uint256 i = count; i != 0 && left != 0; --i) {
+            uint256 amount = Math.min(left, reversals[i - 1]);
+            amounts[i] += amount;
+            reversals[i - 1] -= amount;
+            left -= amount;
+            _pushRecovery($, loanId, i, amount);
+        }
+        amounts[0] += left;
         _pushRecovery($, loanId, 0, left);
 
         for (uint256 i = count; i != 0; --i) {
             if (amounts[i] != 0) freed += _releasePocket($, _pocketId(loanId, i), amounts[i], 0);
         }
-        freed += _releasePocket($, loanId, left, interest);
+        freed += _releasePocket($, loanId, amounts[0], interest);
     }
 
     function _unrelease(uint256 loanId, uint256 principal, uint256 interest) internal {
@@ -270,21 +283,20 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         PocketData storage pocketData = _openedPocket($, loanId);
         if (interest > pocketData.releasedTotal - pocketData.releasedPrincipal) revert PocketExceedsReleased(loanId);
 
-        uint256[] storage reversals = $.reversalOutstanding[loanId];
-        uint256 count = reversals.length;
+        uint256 count = $.reversalOutstanding[loanId].length;
         uint256[] memory amounts = new uint256[](count + 1);
         uint256 left = principal;
         while (left != 0) {
             (uint256 index, uint256 amount) = _popRecovery($, loanId, left);
             amounts[index] += amount;
-            if (index != 0) reversals[index - 1] += amount;
             left -= amount;
         }
 
         for (uint256 i = count; i != 0; --i) {
-            if (amounts[i] != 0) _unreleasePocket($, _pocketId(loanId, i), amounts[i], 0);
+            if (amounts[i] != 0) left += amounts[i] - _unreleasePocket($, loanId, i, amounts[i], 0);
         }
-        if (amounts[0] + interest != 0) _unreleasePocket($, loanId, amounts[0], interest);
+        if (amounts[0] + interest != 0) left += amounts[0] - _unreleasePocket($, loanId, 0, amounts[0], interest);
+        _refill($, loanId, left);
     }
 
     function _burnHeld(uint256 loanId, uint256 amount) internal returns (uint256 burned, uint256 covered) {
@@ -355,16 +367,21 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         emit Released(pocketId, principal, freed, released, pocketData.reserved, interest);
     }
 
-    function _unreleasePocket(PocketStorage storage $, uint256 pocketId, uint256 principal, uint256 interest) private {
+    function _unreleasePocket(
+        PocketStorage storage $,
+        uint256 loanId,
+        uint256 index,
+        uint256 principal,
+        uint256 interest
+    ) private returns (uint256 restored) {
+        uint256 pocketId = _pocketId(loanId, index);
         PocketData storage pocketData = $.pockets[pocketId];
         if (pocketData.claimedTotal != 0) revert PocketAlreadyClaimed(pocketId);
 
-        uint256 held = pocketData.held;
         uint256 repaid = pocketData.releasedPrincipal + pocketData.reserved;
-        uint256 pocketOutstanding = _outstandingOf($, pocketId);
-        uint256 restored;
-        if (pocketOutstanding > held) restored = Math.min(Math.min(principal, repaid), pocketOutstanding - held);
-        pocketData.held = held + restored;
+        restored = Math.min(principal, repaid);
+        pocketData.held += restored;
+        if (index != 0) $.reversalOutstanding[loanId][index - 1] += restored;
         pocketData.reserved = repaid - restored;
         pocketData.releasedTotal -= pocketData.releasedPrincipal + interest;
         pocketData.releasedPrincipal = 0;
@@ -378,25 +395,32 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         emit Unreleased(pocketId, principal, restored, released, pocketData.reserved, interest);
     }
 
-    function _refill(PocketStorage storage $, PocketData storage pocketData, uint256 loanId, uint256 principal)
-        private
-    {
-        uint256 held = pocketData.held;
-        uint256 reserved = pocketData.reserved;
-        uint256 available = reserved;
-        if (pocketData.claimedTotal == 0) available += pocketData.releasedPrincipal;
-        uint256 uncovered = Math.saturatingSub(_outstandingOf($, loanId), held);
+    function _refill(PocketStorage storage $, uint256 loanId, uint256 principal) private {
+        uint256[] storage reversals = $.reversalOutstanding[loanId];
+        uint256 count = reversals.length;
+        for (uint256 i; i <= count && principal != 0; ++i) {
+            uint256 index = i == 0 ? 0 : count + 1 - i;
+            uint256 pocketId = _pocketId(loanId, index);
+            PocketData storage pocketData = $.pockets[pocketId];
 
-        uint256 restored = Math.min(Math.min(principal, available), uncovered);
-        uint256 fromReserved = Math.min(restored, reserved);
-        uint256 fromReleased = restored - fromReserved;
-        pocketData.held = held + restored;
-        pocketData.reserved = reserved - fromReserved;
-        pocketData.releasedTotal -= fromReleased;
-        pocketData.releasedPrincipal -= fromReleased;
-        _syncHolding($, pocketData, loanId);
+            uint256 reserved = pocketData.reserved;
+            uint256 available = reserved;
+            if (pocketData.claimedTotal == 0) available += pocketData.releasedPrincipal;
+            uint256 restored = Math.min(principal, available);
+            if (restored == 0) continue;
 
-        emit Unreleased(loanId, principal, restored, pocketData.releasedPrincipal, pocketData.reserved, 0);
+            uint256 fromReserved = Math.min(restored, reserved);
+            uint256 fromReleased = restored - fromReserved;
+            pocketData.held += restored;
+            if (index != 0) reversals[index - 1] += restored;
+            pocketData.reserved = reserved - fromReserved;
+            pocketData.releasedTotal -= fromReleased;
+            pocketData.releasedPrincipal -= fromReleased;
+            _syncHolding($, pocketData, pocketId);
+
+            emit Unreleased(pocketId, principal, restored, pocketData.releasedPrincipal, pocketData.reserved, 0);
+            principal -= restored;
+        }
     }
 
     function _burnPocket(PocketStorage storage $, uint256 pocketId, uint256 amount)

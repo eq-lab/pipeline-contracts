@@ -1037,6 +1037,67 @@ contract PocketTest is PipelineTestSetUp {
         _assertBacked();
     }
 
+    function test_whatTheVaultCannotFundIsTakenBackFromAnOlderReversalPocket() public {
+        _stake(500);
+        _default(300);
+        uint256 pocketId = _openReversalAt(LOAN, 100, 250);
+        _recover(80, 0);
+        assertEq(pocket.pocket(pocketId).releasedTotal, 80);
+        _assertReversalPocket(LOAN, 0, 20);
+
+        uint256 newest = _openReversalAt(LOAN, 150, 260);
+        assertEq(pocket.pocket(newest).held, 100);
+        assertEq(pocket.pocket(pocketId).held, 70);
+        assertEq(pocket.pocket(pocketId).releasedTotal, 30);
+        _assertReversalPocket(LOAN, 0, 70);
+        _assertReversalPocket(LOAN, 1, 100);
+
+        (uint256 burned,) = _writeDown(LOAN, 470);
+        assertEq(burned, 470);
+        _assertAllBacked(LOAN, pocketId, newest);
+    }
+
+    function test_aRecoveryFillsEveryGapOfTheLoanFirst() public {
+        _stake(500);
+        _default(300);
+        uint256 pocketId = _openReversalAt(LOAN, 200, 250);
+        vm.roll(260);
+        _cover(50);
+        assertEq(pocket.pocket(LOAN).held, 270);
+        assertEq(pocket.pocket(pocketId).held, 180);
+
+        assertEq(_recover(60, 0), 10);
+        assertEq(pocket.pocket(LOAN).held, 270);
+        assertEq(pocket.pocket(pocketId).held, 170);
+        _assertReversalPocket(LOAN, 0, 170);
+
+        _reverse(LOAN, 60, 0);
+        assertEq(pocket.pocket(LOAN).held, 270);
+        assertEq(pocket.pocket(pocketId).held, 180);
+        assertEq(pocket.pocket(pocketId).releasedTotal, 0);
+        _assertAllBacked(LOAN, pocketId);
+    }
+
+    function test_aReversalTakesWhatItsPocketCannotRestoreFromTheLoansOthers() public {
+        _stake(500);
+        _default(200);
+        uint256 pocketId = _openReversalAt(LOAN, 100, 250);
+        _recover(200, 0);
+        assertEq(pocket.pocket(pocketId).releasedTotal, 100);
+        assertEq(pocket.pocket(LOAN).releasedTotal, 100);
+
+        uint256 newest = _openReversalAt(LOAN, 300, 260);
+        assertEq(pocket.pocket(newest).held, 200);
+        assertEq(pocket.pocket(LOAN).held, 200);
+        assertEq(pocket.pocket(LOAN).releasedTotal, 0);
+        assertEq(pocket.pocket(pocketId).releasedTotal, 100);
+
+        _reverse(LOAN, 100, 0);
+        assertEq(pocket.pocket(pocketId).releasedTotal, 0);
+        assertEq(pocket.pocket(pocketId).held, 100);
+        _assertAllBacked(LOAN, pocketId, newest);
+    }
+
     function test_whatTheVaultCannotFundTakesOnlyReservedPrincipalOnceClaimed() public {
         address a = _stake(450);
         _defaultAt(3, 300, 200);
