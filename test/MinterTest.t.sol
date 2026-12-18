@@ -1599,6 +1599,28 @@ contract MinterTest is PipelineTestSetUp {
         _assertBacked();
     }
 
+    function test_aRecoveryFillsWhatTheVaultCouldNotFundFirst() public {
+        _wireInLp(300 * UNIT, 1);
+        address b = _holderOutsideVault(700 * UNIT, 2);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 3);
+        uint256 repaymentId = _recover(loanId, 300 * UNIT, 0, 4);
+        _default(loanId);
+        vm.prank(minterOps);
+        minter.reverseRepay(loanId, repaymentId, _h(5));
+        uint256 pocketId = pocket.reversalPockets(loanId)[0].pocketId;
+        assertEq(pocket.pocket(loanId).held, 200 * UNIT);
+        assertEq(pocket.pocket(pocketId).held, 100 * UNIT);
+
+        _recover(loanId, 100 * UNIT, 0, 6);
+        assertEq(pocket.pocket(pocketId).held, 100 * UNIT);
+        assertEq(pocket.pocket(pocketId).releasedTotal, 0);
+
+        _writeDown(loanId, 400 * UNIT);
+        assertEq(loanRegistryReader.unabsorbedTotal(), 100 * UNIT);
+        assertEq(plUsd.balanceOf(b), 700 * UNIT);
+    }
+
     function testFuzz_reversedRepaymentsEndAsIfNeverBooked(
         uint256 staked,
         uint256 outside,
@@ -1620,6 +1642,36 @@ contract MinterTest is PipelineTestSetUp {
         vm.revertToState(snapshot);
         (uint256 paidControl, uint256 unabsorbedControl) =
             _bounces(staked, outside, disbursed, principals, reversed, false, lateFirst);
+
+        assertEq(unabsorbed, unabsorbedControl);
+        assertApproxEqAbs(paid, paidControl, 5);
+    }
+
+    function testFuzz_repaymentsReversedInAnyOrderEndAsIfNeverBooked(
+        uint256 staked,
+        uint256 outside,
+        uint256[6] memory principals,
+        uint256[6] memory gaps,
+        uint256[6] memory delays,
+        uint8 reversed
+    ) public {
+        staked = bound(staked, 1 * UNIT, 1_000 * UNIT);
+        outside = bound(outside, 0, 1_000 * UNIT);
+        uint256 disbursed = Math.min(staked + outside, 1_000 * UNIT);
+        uint256 left = disbursed;
+        for (uint256 i; i < principals.length; ++i) {
+            principals[i] = bound(principals[i], 0, left);
+            left -= principals[i];
+            gaps[i] = i < 2 ? 0 : bound(gaps[i], 0, 8);
+            delays[i] = bound(delays[i], 1, 13);
+        }
+
+        uint256 snapshot = vm.snapshotState();
+        (uint256 paid, uint256 unabsorbed) =
+            _bouncesOverTime([staked, outside, disbursed], principals, gaps, delays, reversed, true);
+        vm.revertToState(snapshot);
+        (uint256 paidControl, uint256 unabsorbedControl) =
+            _bouncesOverTime([staked, outside, disbursed], principals, gaps, delays, reversed, false);
 
         assertEq(unabsorbed, unabsorbedControl);
         assertApproxEqAbs(paid, paidControl, 5);
@@ -2084,6 +2136,50 @@ contract MinterTest is PipelineTestSetUp {
             vm.prank(minterOps);
             minter.reverseRepay(loanId, repaymentIds[index], _h(20 + index));
             vm.roll(vm.getBlockNumber() + 1);
+        }
+
+        paid = _claimAll(loanId, a);
+        uint256 left = loanRegistry.outstanding(loanId);
+        if (left != 0) _writeDown(loanId, left);
+        _assertPocketsBacked(loanId);
+
+        return (paid + _worth(a), loanRegistryReader.unabsorbedTotal());
+    }
+
+    function _bouncesOverTime(
+        uint256[3] memory amounts,
+        uint256[6] memory principals,
+        uint256[6] memory gaps,
+        uint256[6] memory delays,
+        uint8 reversed,
+        bool booked
+    ) private returns (uint256 paid, uint256 unabsorbed) {
+        (address a,) = _wireInLp(amounts[0], 1);
+        if (amounts[1] != 0) _holderOutsideVault(amounts[1], 2);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, amounts[2], 3);
+
+        uint256[6] memory repaymentIds;
+        uint256[6] memory bookedOn;
+        for (uint256 i = 1; i < principals.length; ++i) {
+            bookedOn[i] = bookedOn[i - 1] + gaps[i];
+        }
+
+        for (uint256 day; day <= bookedOn[5] + 14; ++day) {
+            for (uint256 i; i < principals.length; ++i) {
+                if (principals[i] == 0 || !_isReversed(reversed, i) || !booked) continue;
+                if (day != bookedOn[i] + delays[i]) continue;
+                vm.prank(minterOps);
+                minter.reverseRepay(loanId, repaymentIds[i], _h(20 + i));
+                vm.roll(vm.getBlockNumber() + 1);
+            }
+            for (uint256 i; i < principals.length; ++i) {
+                if (day == 0 && i == 2) _default(loanId);
+                if (day == bookedOn[i] && principals[i] != 0 && (booked || !_isReversed(reversed, i))) {
+                    repaymentIds[i] = _recover(loanId, principals[i], 0, 10 + i);
+                }
+            }
+            skip(1 days);
         }
 
         paid = _claimAll(loanId, a);
