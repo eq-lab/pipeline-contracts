@@ -235,6 +235,7 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
 
     function _open(uint256 loanId, uint256 amount, uint256 snapshotBlock, uint256 supplyAtSnapshot) internal {
         PocketStorage storage $ = _getPocketStorage();
+        _settleHolding($);
         if ($.pockets[loanId].supplyAtSnapshot == 0) {
             _openPocket($, loanId, amount, snapshotBlock, supplyAtSnapshot);
             return;
@@ -340,12 +341,13 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
     function _burnHeld(uint256 loanId, uint256 amount) internal returns (uint256 burned, uint256 covered) {
         PocketStorage storage $ = _getPocketStorage();
         _openedPocket($, loanId);
+        _settleHolding($);
 
         uint256[] storage reversals = $.reversalOutstanding[loanId];
         uint256 count = reversals.length;
         if (count == 0) return _burnPocket($, loanId, amount);
 
-        uint256 share0 = $.loanRegistry.outstanding(loanId) + amount - _sum(reversals);
+        uint256 share0 = $.loanRegistry.outstanding(loanId) - _sum(reversals);
         uint256[] memory shares = new uint256[](count + 1);
         uint256 left = amount;
         for (uint256 pass; pass < 2 && left != 0; ++pass) {
