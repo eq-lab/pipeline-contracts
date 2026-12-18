@@ -406,10 +406,9 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
 
         _advanceEpoch($, loanId);
 
+        (uint256 burned, uint256 covered) = _pocketBurn($, loanId, amount);
         loan.writtenDown += amount;
         $.outstandingTotal -= amount;
-
-        (uint256 burned, uint256 covered) = _pocketBurn($, loanId, amount);
         uint256 unabsorbed = amount - burned - covered;
         $.unabsorbedTotal += unabsorbed;
 

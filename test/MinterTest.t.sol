@@ -1144,6 +1144,30 @@ contract MinterTest is PipelineTestSetUp {
         assertEq(unabsorbed, 20 * UNIT);
     }
 
+    function test_aWriteDownDoesNotDependOnWhoSettledBefore() public {
+        uint256 snapshot = vm.snapshotState();
+        (uint256 paid, uint256 claimed) = _writeDownAfterARecovery(true);
+        vm.revertToState(snapshot);
+        (uint256 paidUnsettled, uint256 claimedUnsettled) = _writeDownAfterARecovery(false);
+
+        assertEq(paidUnsettled, paid);
+        assertEq(claimedUnsettled, claimed);
+        assertEq(paid, 25 * UNIT);
+        assertEq(claimed, 275 * UNIT);
+    }
+
+    function test_aNewDefaultDoesNotDependOnWhoSettledBefore() public {
+        uint256 snapshot = vm.snapshotState();
+        (uint256 claimed, uint256 unabsorbed) = _defaultAfterRecoveries(true);
+        vm.revertToState(snapshot);
+        (uint256 claimedUnsettled, uint256 unabsorbedUnsettled) = _defaultAfterRecoveries(false);
+
+        assertEq(claimedUnsettled, claimed);
+        assertEq(unabsorbedUnsettled, unabsorbed);
+        assertEq(claimed, 600 * UNIT);
+        assertEq(unabsorbed, 500 * UNIT);
+    }
+
     function test_anExpenseBeforeTheRecoveriesIsTakenFromTheStakers() public {
         (uint256 claimed, uint256 unabsorbed) = _expenseAndRecoveries(true, false);
         assertEq(unabsorbed, 0);
@@ -2424,6 +2448,64 @@ contract MinterTest is PipelineTestSetUp {
         skip(FEE_DELAY);
         vm.prank(a);
         claimed = pocket.claim(older);
+    }
+
+    function _writeDownAfterARecovery(bool settleFirst) private returns (uint256 paid, uint256 claimed) {
+        (address a,) = _wireInLp(1_000 * UNIT, 1);
+        _escrow(200 * UNIT, 2);
+        uint256 recovered = _drawLoan();
+        _disburse(recovered, 300 * UNIT, 3);
+        uint256 middle = _drawLoan();
+        _disburse(middle, 300 * UNIT, 4);
+        uint256 younger = _drawLoan();
+        _disburse(younger, 600 * UNIT, 5);
+        _default(recovered);
+        _default(middle);
+        _default(younger);
+        assertEq(pocket.uncovered(younger), 200 * UNIT);
+
+        _recover(recovered, 300 * UNIT, 0, 6);
+        _recover(younger, 100 * UNIT, 0, 7);
+        assertEq(pocket.releasable(recovered), 100 * UNIT);
+        if (settleFirst) pocket.settle(recovered);
+
+        uint256 burnedBefore = pocket.pocket(recovered).burnedTotal;
+        _writeDown(younger, 500 * UNIT);
+        paid = pocket.pocket(recovered).burnedTotal - burnedBefore;
+
+        _recover(middle, 300 * UNIT, 0, 8);
+        pocket.settle(recovered);
+        skip(FEE_DELAY);
+        vm.prank(a);
+        claimed = pocket.claim(recovered);
+        _assertBacked();
+    }
+
+    function _defaultAfterRecoveries(bool settleFirst) private returns (uint256 claimed, uint256 unabsorbed) {
+        (address a,) = _wireInLp(600 * UNIT, 1);
+        _holderOutsideVault(900 * UNIT, 2);
+        uint256 older = _drawLoan();
+        _disburse(older, 500 * UNIT, 3);
+        uint256 younger = _drawLoan();
+        _disburse(younger, 500 * UNIT, 4);
+        uint256 latest = _drawLoan();
+        _disburse(latest, 500 * UNIT, 5);
+        _default(older);
+        _default(younger);
+        assertEq(pocket.uncovered(younger), 400 * UNIT);
+
+        _recover(older, 500 * UNIT, 0, 6);
+        _recover(younger, 500 * UNIT, 0, 7);
+        assertEq(pocket.releasable(older), 400 * UNIT);
+        if (settleFirst) pocket.settle(older);
+
+        _default(latest);
+        _writeDown(latest, 500 * UNIT);
+        pocket.settle(older);
+        unabsorbed = loanRegistryReader.unabsorbedTotal();
+        assertEq(plUsd.totalSupply() + minterReader.pendingFees() - _minterAssets(), unabsorbed);
+        skip(FEE_DELAY);
+        claimed = _claimAll(older, a) + _claimAll(younger, a);
     }
 
     function _stakedWithHeldYield() private {

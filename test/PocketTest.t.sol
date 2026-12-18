@@ -884,18 +884,43 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(settled[3], 100);
     }
 
-    function test_principalNoLongerNeededChangesOnlyWhichOlderPocketPays() public {
+    function test_aWriteDownDoesNotChargePrincipalNoLongerNeeded() public {
         uint256 snapshot = vm.snapshotState();
         (uint256 burned, uint256 covered, uint256 loan3Paid) = _writeDownWithPrincipalNoLongerNeeded(false);
         assertEq(burned, 400);
         assertEq(covered, 100);
-        assertEq(loan3Paid, 40);
+        assertEq(loan3Paid, 25);
 
         vm.revertToState(snapshot);
         (burned, covered, loan3Paid) = _writeDownWithPrincipalNoLongerNeeded(true);
         assertEq(burned, 400);
         assertEq(covered, 100);
         assertEq(loan3Paid, 25);
+    }
+
+    function test_aNewDefaultDoesNotKeepBackPrincipalNoLongerNeeded() public {
+        uint256 snapshot = vm.snapshotState();
+        assertEq(_newDefaultWithPrincipalNoLongerNeeded(false), 500);
+
+        vm.revertToState(snapshot);
+        assertEq(_newDefaultWithPrincipalNoLongerNeeded(true), 500);
+    }
+
+    function test_aWriteDownKeepsBackWhatItsShortfallNeeds() public {
+        _stake(1_000);
+        _defaultAt(3, 300, 200);
+        _defaultAt(4, 300, 201);
+        assertEq(_defaultAt(5, 600, 202), 400);
+        vm.roll(300);
+        _recoverLoan(3, 300, 0);
+        assertEq(pocket.pocket(3).reserved, 200);
+
+        (uint256 burned, uint256 covered) = _writeDown(5, 600);
+        assertEq(burned, 400);
+        assertEq(covered, 200);
+        assertEq(pocket.pocket(3).burnedTotal, 80);
+        assertEq(pocket.pocket(4).burnedTotal, 120);
+        _assertAllBacked(3, 4, 5);
     }
 
     function test_whichOlderPocketPaysCanDependOnTheOrder() public {
@@ -1618,6 +1643,24 @@ contract PocketTest is PipelineTestSetUp {
         loan3Paid = pocket.pocket(3).burnedTotal;
     }
 
+    function _newDefaultWithPrincipalNoLongerNeeded(bool settleFirst) private returns (uint256 loan3Released) {
+        _stake(600);
+        _defaultAt(3, 500, 200);
+        assertEq(_defaultAt(4, 500, 201), 100);
+        vm.roll(300);
+        _recoverLoan(3, 500, 0);
+        _recoverLoan(4, 500, 0);
+        assertEq(pocket.releasable(3), 400);
+        if (settleFirst) pocket.settle(3);
+
+        assertEq(_defaultAt(5, 500, 400), 0);
+        assertEq(pocket.releasable(3), 0);
+        (uint256 burned, uint256 covered) = _writeDown(5, 500);
+        assertEq(burned + covered, 0);
+        _assertAllBacked(3, 4, 5);
+        return pocket.pocket(3).releasedTotal;
+    }
+
     function _olderPocketsPaid(bool recoveriesFirst) private returns (uint256 paid3, uint256 paid4) {
         _stake(420);
         _defaultAt(3, 100, 200);
@@ -1704,9 +1747,9 @@ contract PocketTest is PipelineTestSetUp {
     }
 
     function _writeDown(uint256 loanId, uint256 amount) private returns (uint256 burned, uint256 covered) {
-        _setOutstanding(loanId, outstanding[loanId] - amount);
         vm.prank(address(loanRegistry));
-        return pocket.burn(loanId, amount);
+        (burned, covered) = pocket.burn(loanId, amount);
+        _setOutstanding(loanId, outstanding[loanId] - amount);
     }
 
     function _reverse(uint256 loanId, uint256 principal, uint256 interest) private {
