@@ -1003,6 +1003,7 @@ contract MinterTest is PipelineTestSetUp {
         vm.prank(mintCaller);
         minter.repay(loanId, recovery, 0, _h(5), 0);
 
+        skip(FEE_DELAY);
         vm.prank(a);
         assertEq(pocket.claim(loanId), 800_000_000);
         assertEq(plUsd.balanceOf(b), 1_000_000_000);
@@ -1043,6 +1044,7 @@ contract MinterTest is PipelineTestSetUp {
         vm.prank(mintCaller);
         minter.repay(recovered, recovery, 0, _h(5), 0);
 
+        skip(FEE_DELAY);
         vm.prank(a);
         assertEq(pocket.claim(recovered), 100_000_000);
         assertEq(plUsd.balanceOf(b), 400_000_000);
@@ -1062,6 +1064,7 @@ contract MinterTest is PipelineTestSetUp {
         PocketUpgradeable.PocketData memory pocketData = pocket.pocket(recovered);
         assertEq(pocketData.held, 0);
         assertEq(pocketData.reserved, 400 * UNIT);
+        skip(FEE_DELAY);
         assertEq(pocket.claimable(recovered, a), 100 * UNIT);
         _assertBacked();
 
@@ -1100,6 +1103,7 @@ contract MinterTest is PipelineTestSetUp {
         vm.prank(loanRegistryManager);
         loanRegistry.writeDown(older, 300 * UNIT);
         assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        skip(FEE_DELAY);
         vm.prank(a);
         assertEq(pocket.claim(older), 100 * UNIT);
         assertEq(plUsd.balanceOf(b), 200 * UNIT);
@@ -1363,6 +1367,7 @@ contract MinterTest is PipelineTestSetUp {
         vm.prank(mintCaller);
         minter.repay(defaulting, recovery, 0, _h(6), 0);
 
+        skip(FEE_DELAY);
         assertEq(pocket.claimable(defaulting, treasury), 0);
         vm.prank(lp);
         assertEq(pocket.claim(defaulting), 500_000_000);
@@ -1524,11 +1529,13 @@ contract MinterTest is PipelineTestSetUp {
 
         vm.roll(vm.getBlockNumber() + 1);
         _recover(loanId, 200 * UNIT, 0, 6);
+        skip(FEE_DELAY);
         assertEq(pocket.claimable(loanId, a), 0);
         vm.prank(b);
         assertEq(pocket.claim(pocketId), 200 * UNIT);
 
         _recover(loanId, 300 * UNIT, 0, 7);
+        skip(FEE_DELAY);
         vm.prank(a);
         assertEq(pocket.claim(loanId), 300 * UNIT);
         _assertAbout(_worth(b), 200 * UNIT);
@@ -1586,11 +1593,12 @@ contract MinterTest is PipelineTestSetUp {
 
         uint256 repaymentId = _recover(loanId, 150 * UNIT, 0, 4);
         _recover(loanId, 200 * UNIT, 0, 5);
-        assertEq(pocket.claimable(loanId, a), 150 * UNIT);
+        assertEq(pocket.pocket(loanId).releasedTotal, 150 * UNIT);
 
         vm.prank(minterOps);
         minter.reverseRepay(loanId, repaymentId, _h(6));
         assertEq(pocket.pocket(loanId).held, 300 * UNIT);
+        skip(FEE_DELAY);
         assertEq(pocket.claimable(loanId, a), 0);
 
         _writeDown(loanId, 300 * UNIT);
@@ -1645,6 +1653,56 @@ contract MinterTest is PipelineTestSetUp {
 
         assertEq(unabsorbed, unabsorbedControl);
         assertApproxEqAbs(paid, paidControl, 5);
+    }
+
+    function test_aClaimDoesNotBlockReversingALaterRecovery() public {
+        (address a,) = _wireInLp(1_000 * UNIT, 1);
+        address b = _holderOutsideVault(1_000 * UNIT, 2);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 3);
+        _default(loanId);
+
+        _recover(loanId, 100 * UNIT, 0, 4);
+        skip(FEE_DELAY);
+        vm.prank(a);
+        assertEq(pocket.claim(loanId), 100 * UNIT);
+
+        uint256 repaymentId = _recover(loanId, 50 * UNIT, 0, 5);
+        vm.prank(a);
+        assertEq(pocket.claim(loanId), 0);
+        vm.prank(minterOps);
+        minter.reverseRepay(loanId, repaymentId, _h(6));
+        assertEq(loanRegistry.outstanding(loanId), 400 * UNIT);
+        assertEq(pocket.pocket(loanId).held, 400 * UNIT);
+
+        _writeDown(loanId, 400 * UNIT);
+        skip(FEE_DELAY);
+        assertEq(pocket.claimable(loanId, a), 0);
+        assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        assertEq(plUsd.balanceOf(b), 1_000 * UNIT);
+        _assertBacked();
+    }
+
+    function test_aRecoveryIsReversibleUntilItUnlocks() public {
+        (address a,) = _wireInLp(1_000 * UNIT, 1);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 2);
+        _default(loanId);
+        uint256 repaymentId = _recover(loanId, 200 * UNIT, 0, 3);
+
+        uint256 snapshot = vm.snapshotState();
+        skip(FEE_DELAY - 1);
+        assertEq(pocket.claimable(loanId, a), 0);
+        vm.prank(minterOps);
+        minter.reverseRepay(loanId, repaymentId, _h(4));
+        assertEq(pocket.pocket(loanId).held, 500 * UNIT);
+
+        vm.revertToState(snapshot);
+        skip(FEE_DELAY);
+        assertEq(pocket.claimable(loanId, a), 200 * UNIT);
+        vm.prank(minterOps);
+        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketExceedsReversible.selector, loanId));
+        minter.reverseRepay(loanId, repaymentId, _h(4));
     }
 
     function testFuzz_repaymentsReversedInAnyOrderEndAsIfNeverBooked(
@@ -2138,6 +2196,7 @@ contract MinterTest is PipelineTestSetUp {
             vm.roll(vm.getBlockNumber() + 1);
         }
 
+        skip(FEE_DELAY);
         paid = _claimAll(loanId, a);
         uint256 left = loanRegistry.outstanding(loanId);
         if (left != 0) _writeDown(loanId, left);
@@ -2179,10 +2238,12 @@ contract MinterTest is PipelineTestSetUp {
                     repaymentIds[i] = _recover(loanId, principals[i], 0, 10 + i);
                 }
             }
+            paid += _claimAll(loanId, a);
             skip(1 days);
         }
 
-        paid = _claimAll(loanId, a);
+        skip(FEE_DELAY);
+        paid += _claimAll(loanId, a);
         uint256 left = loanRegistry.outstanding(loanId);
         if (left != 0) _writeDown(loanId, left);
         _assertPocketsBacked(loanId);
@@ -2270,6 +2331,7 @@ contract MinterTest is PipelineTestSetUp {
 
         unabsorbed = loanRegistryReader.unabsorbedTotal() + minterReader.unabsorbedTotal();
         assertEq(plUsd.totalSupply() + minterReader.pendingFees() - _minterAssets(), unabsorbed);
+        skip(FEE_DELAY);
         vm.prank(a);
         claimed = pocket.claim(older);
     }

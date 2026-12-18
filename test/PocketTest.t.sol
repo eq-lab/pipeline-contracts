@@ -14,6 +14,7 @@ import {PipelineTestSetUp} from "./PipelineTestSetUp.t.sol";
 contract PocketTest is PipelineTestSetUp {
     uint256 constant LOAN = 3;
     uint256 constant SHARE_UNIT = 1e6;
+    uint256 constant RELEASE_DELAY = 14 days;
 
     uint256 stakers;
     mapping(uint256 loanId => uint256) outstanding;
@@ -80,6 +81,7 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(_recover(200, 50), 200);
         _assertBacked();
 
+        _unlock();
         assertEq(pocket.claimable(LOAN, a), 150);
 
         vm.expectEmit(address(pocket));
@@ -93,6 +95,7 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(plUsd.balanceOf(b), 100);
 
         _recover(100, 0);
+        _unlock();
 
         assertEq(_claim(a), 60);
         assertEq(_claim(a), 0);
@@ -177,31 +180,35 @@ contract PocketTest is PipelineTestSetUp {
         _assertBacked();
     }
 
-    function test_unreleaseRefusedOnceClaimed() public {
-        address a = _stake(1_000);
+    function test_unreleaseRefusedOnceUnlocked() public {
+        _stake(1_000);
         _default(500);
         _recover(200, 50);
-        _claim(a);
 
-        vm.prank(address(minter));
-        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketAlreadyClaimed.selector, LOAN));
-        pocket.unrelease(LOAN, 200, 50);
+        bytes memory exceedsReversible =
+            abi.encodeWithSelector(PocketUpgradeable.PocketExceedsReversible.selector, LOAN);
+        vm.startPrank(address(minter));
+        vm.expectRevert(exceedsReversible);
+        pocket.unrelease(LOAN, 201, 0);
 
-        bytes memory exceedsReleased = abi.encodeWithSelector(PocketUpgradeable.PocketExceedsReleased.selector, LOAN);
-        vm.prank(address(minter));
-        vm.expectRevert(exceedsReleased);
-        pocket.unrelease(LOAN, 500, 0);
-
-        vm.prank(address(minter));
-        vm.expectRevert(exceedsReleased);
+        vm.expectRevert(exceedsReversible);
         pocket.unrelease(LOAN, 0, 51);
+
+        _unlock();
+        vm.expectRevert(exceedsReversible);
+        pocket.unrelease(LOAN, 200, 0);
+
+        vm.expectRevert(exceedsReversible);
+        pocket.unrelease(LOAN, 0, 50);
+        vm.stopPrank();
     }
 
     function test_anInterestOnlyRecoveryIsReversibleOnceClaimed() public {
         address a = _stake(1_000);
         _default(500);
         _recover(200, 0);
-        _claim(a);
+        _unlock();
+        assertEq(_claim(a), 200);
         _recover(0, 0);
 
         _reverse(LOAN, 0, 0);
@@ -216,10 +223,11 @@ contract PocketTest is PipelineTestSetUp {
         _default(500);
         _recover(50, 0);
         _recover(50, 0);
-        _claim(a);
+        _unlock();
+        assertEq(_claim(a), 50);
 
         vm.prank(address(minter));
-        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketAlreadyClaimed.selector, LOAN));
+        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketExceedsReversible.selector, LOAN));
         pocket.unrelease(LOAN, 50, 0);
 
         assertEq(_claim(b), 50);
@@ -292,6 +300,8 @@ contract PocketTest is PipelineTestSetUp {
         vm.prank(pauser);
         pocket.unpause();
 
+        _unlock();
+
         vm.prank(whitelistAdmin);
         whitelistRegistry.disallow(a);
 
@@ -357,6 +367,7 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(pocket.carvedOut().length, 1);
 
         assertEq(_recover(1_000, 10), 1_000);
+        _unlock();
         assertEq(_claim(b), 1_010);
         _assertBacked();
     }
@@ -480,6 +491,7 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(pocketData.reserved, 400);
         assertEq(pocketData.releasedTotal, 107);
         assertEq(pocketData.releasedPrincipal, 100);
+        _unlock();
         assertEq(pocket.claimable(3, a), 107);
         uint256[] memory holding = pocket.holding();
         assertEq(holding.length, 2);
@@ -526,6 +538,7 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(_recoverLoan(4, 500, 0), 100);
         assertEq(pocket.exposure(3), 0);
         assertEq(pocket.releasable(3), 400);
+        _unlock();
         assertEq(pocket.claimable(3, a), 100);
         assertEq(pocket.pocket(3).reserved, 400);
 
@@ -548,6 +561,7 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(_recoverLoan(4, 150, 0), 0);
         assertEq(pocket.exposure(3), 250);
 
+        _unlock();
         assertEq(_claim(a, 3), 100);
         assertEq(pocket.releasable(3), 150);
         assertEq(pocket.settle(3), 150);
@@ -572,6 +586,7 @@ contract PocketTest is PipelineTestSetUp {
         (burned, covered) = _writeDown(3, 300);
         assertEq(burned, 300);
         assertEq(covered, 0);
+        _unlock();
         assertEq(_claim(a, 3), 100);
         _assertAllBacked(3, 4);
     }
@@ -651,6 +666,7 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(pocketData.held, 400);
         assertEq(pocketData.reserved, 0);
         assertEq(pocketData.releasedPrincipal, 100);
+        _unlock();
         assertEq(pocket.claimable(3, a), 100);
         _assertBacked();
     }
@@ -843,6 +859,7 @@ contract PocketTest is PipelineTestSetUp {
         address a = _stake(big);
         _default(big);
         _recover(big, 0);
+        _unlock();
 
         assertEq(pocket.claimable(LOAN, a), big);
     }
@@ -886,17 +903,20 @@ contract PocketTest is PipelineTestSetUp {
         uint256 pocketId = _openReversalAt(LOAN, 200, 250);
 
         assertEq(_recover(150, 0), 150);
+        _unlock();
         assertEq(pocket.claimable(LOAN, a), 0);
         assertEq(pocket.claimable(pocketId, b), 150);
         _assertReversalPocket(LOAN, 0, 50);
 
         assertEq(_recover(150, 0), 150);
+        _unlock();
         assertEq(pocket.claimable(LOAN, a), 100);
         assertEq(pocket.claimable(pocketId, b), 200);
         assertEq(pocket.claimable(pocketId, a), 0);
         _assertReversalPocket(LOAN, 0, 0);
 
         assertEq(_recover(200, 0), 200);
+        _unlock();
         assertEq(_claim(a), 300);
         assertEq(_claim(b, pocketId), 200);
         _assertAllBacked(LOAN, pocketId);
@@ -938,7 +958,7 @@ contract PocketTest is PipelineTestSetUp {
 
         _setOutstanding(LOAN, 501);
         vm.prank(address(minter));
-        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketExceedsReleased.selector, LOAN));
+        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketExceedsReversible.selector, LOAN));
         pocket.unrelease(LOAN, 51, 0);
     }
 
@@ -946,7 +966,8 @@ contract PocketTest is PipelineTestSetUp {
         address a = _stake(1_000);
         _default(300);
         _recover(100, 0);
-        _claim(a);
+        _unlock();
+        assertEq(_claim(a), 100);
         uint256 pocketId = _openReversalAt(LOAN, 200, 250);
 
         _recover(200, 0);
@@ -954,10 +975,11 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(pocket.pocket(pocketId).held, 200);
 
         _recover(200, 0);
-        _claim(a, pocketId);
+        _unlock();
+        assertEq(_claim(a, pocketId), 200);
         _setOutstanding(LOAN, 400);
         vm.prank(address(minter));
-        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketAlreadyClaimed.selector, pocketId));
+        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketExceedsReversible.selector, LOAN));
         pocket.unrelease(LOAN, 200, 0);
     }
 
@@ -966,13 +988,14 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(_default(500), 300);
         assertEq(_recover(150, 0), 0);
         assertEq(_recover(200, 0), 150);
-        assertEq(pocket.claimable(LOAN, a), 150);
+        assertEq(pocket.pocket(LOAN).releasedTotal, 150);
 
         vm.expectEmit(address(pocket));
         emit PocketUpgradeable.Unreleased(LOAN, 150, 150, 0, 0, 0);
         _reverse(LOAN, 150, 0);
 
         assertEq(pocket.pocket(LOAN).held, 300);
+        _unlock();
         assertEq(pocket.claimable(LOAN, a), 0);
         (uint256 burned,) = _writeDown(LOAN, 300);
         assertEq(burned, 300);
@@ -1020,7 +1043,7 @@ contract PocketTest is PipelineTestSetUp {
         address a = _stake(300);
         _default(300);
         _recover(250, 0);
-        assertEq(pocket.claimable(LOAN, a), 250);
+        assertEq(pocket.pocket(LOAN).releasedTotal, 250);
 
         vm.roll(250);
         _setOutstanding(LOAN, 250);
@@ -1031,6 +1054,7 @@ contract PocketTest is PipelineTestSetUp {
 
         assertEq(pocket.reversalPockets(LOAN).length, 0);
         assertEq(pocket.pocket(LOAN).held, 250);
+        _unlock();
         assertEq(pocket.claimable(LOAN, a), 50);
         (uint256 burned,) = _writeDown(LOAN, 250);
         assertEq(burned, 250);
@@ -1104,6 +1128,7 @@ contract PocketTest is PipelineTestSetUp {
         _defaultAt(4, 250, 201);
         _recoverLoan(3, 250, 0);
         assertEq(pocket.pocket(3).reserved, 100);
+        _unlock();
         assertEq(_claim(a, 3), 150);
 
         vm.roll(250);
@@ -1133,6 +1158,7 @@ contract PocketTest is PipelineTestSetUp {
 
         assertEq(_recover(200, 0), 0);
         assertEq(_recover(300, 0), 300);
+        _unlock();
         assertEq(_claim(a), 300);
         _assertBacked();
     }
@@ -1144,6 +1170,7 @@ contract PocketTest is PipelineTestSetUp {
         uint256 second = _openReversalAt(LOAN, 200, 200);
 
         assertEq(_recover(300, 0), 300);
+        _unlock();
         assertEq(_claim(a), 0);
         assertEq(_claim(a, first), 100);
         assertEq(_claim(a, second), 200);
@@ -1164,6 +1191,178 @@ contract PocketTest is PipelineTestSetUp {
         sPlUsd.carveOutReversal(LOAN, 1);
     }
 
+    function test_aRecoveryIsLockedForFourteenDays() public {
+        address a = _stake(1_000);
+        _default(500);
+        uint256 start = vm.getBlockTimestamp();
+        _recover(200, 50);
+
+        PocketUpgradeable.Recovery[] memory locked = pocket.lockedRecoveries(LOAN);
+        assertEq(locked.length, 1);
+        assertEq(locked[0].index, 0);
+        assertEq(locked[0].unlocksAt, start + RELEASE_DELAY);
+        assertEq(locked[0].principal, 200);
+        assertEq(locked[0].released, 200);
+        assertEq(locked[0].interest, 50);
+
+        vm.warp(start + RELEASE_DELAY - 1);
+        assertEq(pocket.pocket(LOAN).releasedTotal, 250);
+        assertEq(pocket.claimable(LOAN, a), 0);
+        assertEq(_claim(a), 0);
+
+        vm.warp(start + RELEASE_DELAY);
+        assertEq(pocket.lockedRecoveries(LOAN).length, 0);
+        assertEq(_claim(a), 250);
+        _assertBacked();
+    }
+
+    function test_eachRecoveryUnlocksOnItsOwn() public {
+        address a = _stake(1_000);
+        _default(500);
+        _recover(100, 0);
+        skip(7 days);
+        _recover(50, 0);
+
+        skip(7 days);
+        assertEq(_claim(a), 100);
+        skip(7 days);
+        assertEq(_claim(a), 50);
+        _assertBacked();
+    }
+
+    function test_aClaimDoesNotBlockReversingALaterRecovery() public {
+        address a = _stake(1_000);
+        _default(500);
+        _recover(100, 0);
+        _unlock();
+        assertEq(_claim(a), 100);
+
+        _recover(50, 0);
+        skip(RELEASE_DELAY - 1);
+        assertEq(_claim(a), 0);
+        _reverse(LOAN, 50, 0);
+
+        assertEq(pocket.pocket(LOAN).held, 400);
+        assertEq(pocket.pocket(LOAN).releasedTotal, 100);
+        (uint256 burned,) = _writeDown(LOAN, 400);
+        assertEq(burned, 400);
+        _unlock();
+        assertEq(_claim(a), 0);
+        assertEq(plUsd.balanceOf(address(pocket)), 0);
+    }
+
+    function test_reversingAGapFillingRecoveryLeavesUnlockedPrincipalAlone() public {
+        address a = _stake(500);
+        _default(500);
+        _recover(100, 0);
+        _unlock();
+        _cover(50);
+
+        assertEq(_recover(50, 0), 0);
+        _reverse(LOAN, 50, 0);
+        assertEq(pocket.pocket(LOAN).held, 350);
+        assertEq(_claim(a), 100);
+        _assertBacked();
+    }
+
+    function test_principalSettledOnceItsRecoveryUnlockedIsClaimableAtOnce() public {
+        address a = _stake(600);
+        _defaultAt(3, 500, 200);
+        _defaultAt(4, 500, 201);
+        _recoverLoan(3, 500, 0);
+        assertEq(pocket.lockedRecoveries(3)[0].released, 100);
+
+        skip(7 days);
+        _recoverLoan(4, 200, 0);
+        assertEq(pocket.settle(3), 200);
+        assertEq(pocket.lockedRecoveries(3)[0].released, 300);
+        assertEq(pocket.claimable(3, a), 0);
+
+        skip(7 days);
+        assertEq(_claim(a, 3), 300);
+        _recoverLoan(4, 200, 0);
+        assertEq(pocket.settle(3), 200);
+        assertEq(_claim(a, 3), 200);
+        _assertAllBacked(3, 4);
+    }
+
+    function test_aReversalLocksWhatIsLeftUntilTheLatestRecoveryUnlocks() public {
+        address a = _stake(1_000);
+        _default(500);
+        _recover(100, 0);
+        skip(10 days);
+        _recover(50, 0);
+        _reverse(LOAN, 100, 0);
+        assertEq(pocket.pocket(LOAN).releasedTotal, 50);
+
+        skip(13 days);
+        assertEq(_claim(a), 0);
+        _reverse(LOAN, 50, 0);
+        assertEq(pocket.pocket(LOAN).held, 500);
+        assertEq(pocket.pocket(LOAN).releasedTotal, 0);
+        _assertBacked();
+    }
+
+    function test_aReversalLocksWhatIsLeftInTheLoansOtherPocket() public {
+        address a = _stake(1_000);
+        _default(300);
+        _recover(100, 0);
+        uint256 pocketId = _openReversalAt(LOAN, 100, 250);
+        skip(10 days);
+        _recover(100, 0);
+
+        _reverse(LOAN, 100, 0);
+        assertEq(pocket.pocket(pocketId).held, 100);
+        assertEq(pocket.pocket(LOAN).releasedTotal, 100);
+
+        skip(13 days);
+        assertEq(_claim(a), 0);
+        _reverse(LOAN, 100, 0);
+        assertEq(pocket.pocket(LOAN).held, 300);
+        assertEq(pocket.pocket(pocketId).held, 100);
+        _assertAllBacked(LOAN, pocketId);
+    }
+
+    function test_whatTheVaultCannotFundLocksWhatIsLeftUntilTheLatestRecoveryUnlocks() public {
+        address a = _stake(300);
+        _default(200);
+        uint256 pocketId = _openReversalAt(LOAN, 100, 250);
+        _recover(100, 0);
+        skip(10 days);
+        _recover(100, 0);
+
+        vm.roll(260);
+        _setOutstanding(LOAN, 200);
+        vm.prank(address(loanRegistry));
+        assertEq(sPlUsd.carveOutReversal(LOAN, 100), 0);
+        assertEq(pocket.pocket(LOAN).held, 200);
+        assertEq(pocket.pocket(pocketId).releasedTotal, 100);
+
+        skip(13 days);
+        assertEq(_claim(a, pocketId), 0);
+        _reverse(LOAN, 100, 0);
+        assertEq(pocket.pocket(pocketId).held, 100);
+        assertEq(pocket.pocket(pocketId).releasedTotal, 0);
+        _assertAllBacked(LOAN, pocketId);
+    }
+
+    function test_whatTheVaultCannotFundLeavesUnlockedPrincipalAlone() public {
+        address a = _stake(300);
+        _default(300);
+        _recover(150, 0);
+        _unlock();
+        _recover(100, 0);
+
+        vm.roll(250);
+        _setOutstanding(LOAN, 250);
+        vm.prank(address(loanRegistry));
+        sPlUsd.carveOutReversal(LOAN, 200);
+
+        assertEq(pocket.pocket(LOAN).held, 150);
+        assertEq(_claim(a), 150);
+        _assertBacked();
+    }
+
     function testFuzz_claimsAreProRataAndBacked(uint256 stakeA, uint256 stakeB, uint256 principal, uint256 interest)
         public
     {
@@ -1179,6 +1378,7 @@ contract PocketTest is PipelineTestSetUp {
         _recover(principal, interest);
 
         uint256 releasedTotal = principal + interest;
+        _unlock();
         uint256 paidA = _claim(a);
         uint256 paidB = _claim(b);
 
@@ -1203,6 +1403,7 @@ contract PocketTest is PipelineTestSetUp {
 
         assertEq(pocket.pocket(LOAN).burnedTotal, 250);
         assertEq(pocket.pocket(pocketId).burnedTotal, 0);
+        _unlock();
         assertEq(pocket.claimable(LOAN, a), 50);
         assertEq(pocket.claimable(pocketId, a), 200);
         _assertAllBacked(LOAN, pocketId);
@@ -1271,6 +1472,7 @@ contract PocketTest is PipelineTestSetUp {
 
         PocketUpgradeable.PocketData memory pocket3 = pocket.pocket(3);
         PocketUpgradeable.PocketData memory pocket4 = pocket.pocket(4);
+        _unlock();
         claimable = pocket.claimable(3, a);
         keptBack = pocket3.held + pocket3.reserved;
         burnedTotal = pocket3.burnedTotal + pocket4.burnedTotal;
@@ -1291,6 +1493,7 @@ contract PocketTest is PipelineTestSetUp {
         result[0] = _cover(20);
         (result[1], result[2]) = _writeDown(4, 50);
         _assertAllBacked(3, 4);
+        _unlock();
         result[3] = pocket.claimable(3, a);
     }
 
@@ -1414,6 +1617,10 @@ contract PocketTest is PipelineTestSetUp {
 
     function _close(uint256 loanId) private {
         _setStatus(loanId, ILoanRegistry.LoanStatus.Closed);
+    }
+
+    function _unlock() private {
+        skip(RELEASE_DELAY);
     }
 
     function _claim(address holder) private returns (uint256 paid) {
