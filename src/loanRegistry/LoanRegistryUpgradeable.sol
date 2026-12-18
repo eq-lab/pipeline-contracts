@@ -383,12 +383,12 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         _requireStatusRange(loan.status, LoanStatus.Performing, LoanStatus.WatchList);
 
         uint256 loanOutstanding = _outstanding(loan);
-        bool carve = !_paysToPocket($, loanId, loan);
+        uint256 amount = _paysToPocket($, loanId, loan) ? $.pocket.uncovered(loanId) : loanOutstanding;
 
         loan.status = LoanStatus.Default;
         loan.carvedOut = true;
 
-        uint256 moved = carve ? _carveOut($, loanId, loanOutstanding) : 0;
+        uint256 moved = _carveOut($, loanId, amount);
 
         emit StatusUpdated(loanId, LoanStatus.Default);
         emit LoanDefaulted(loanId, loanOutstanding, moved);

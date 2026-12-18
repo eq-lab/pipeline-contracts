@@ -57,6 +57,7 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
 
     event PocketOpened(uint256 indexed loanId, uint256 amount, uint256 snapshotBlock, uint256 supplyAtSnapshot);
     event ReversalPocketOpened(uint256 indexed loanId, uint256 indexed pocketId);
+    event TopUpPocketOpened(uint256 indexed loanId, uint256 indexed pocketId);
     event Released(
         uint256 indexed loanId, uint256 principal, uint256 freed, uint256 released, uint256 reserved, uint256 interest
     );
@@ -74,7 +75,6 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
     event Claimed(uint256 indexed loanId, address indexed holder, uint256 paid);
     event LoanRegistrySet(address loanRegistry);
 
-    error PocketAlreadyOpened(uint256 loanId);
     error PocketNotOpened(uint256 loanId);
     error PocketExceedsReversible(uint256 loanId);
     error PocketNoHolders(uint256 loanId);
@@ -173,6 +173,13 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         return _openedPocket(_getPocketStorage(), loanId).supplyAtSnapshot != 0;
     }
 
+    function uncovered(uint256 loanId) external view returns (uint256 total) {
+        PocketStorage storage $ = _getPocketStorage();
+        for (uint256 i; i <= $.reversalOutstanding[loanId].length; ++i) {
+            total += _gap($, loanId, i);
+        }
+    }
+
     function holding() external view returns (uint256[] memory) {
         return _getPocketStorage().holding.values();
     }
@@ -228,9 +235,21 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
 
     function _open(uint256 loanId, uint256 amount, uint256 snapshotBlock, uint256 supplyAtSnapshot) internal {
         PocketStorage storage $ = _getPocketStorage();
-        if ($.pockets[loanId].supplyAtSnapshot != 0) revert PocketAlreadyOpened(loanId);
+        if ($.pockets[loanId].supplyAtSnapshot == 0) {
+            _openPocket($, loanId, amount, snapshotBlock, supplyAtSnapshot);
+            return;
+        }
+        if (amount == 0) return;
 
-        _openPocket($, loanId, amount, snapshotBlock, supplyAtSnapshot);
+        uint256[] storage reversals = $.reversalOutstanding[loanId];
+        uint256 left = amount - Math.min(amount, _gap($, loanId, 0));
+        for (uint256 i = 1; i <= reversals.length && left != 0; ++i) {
+            uint256 taken = Math.min(left, _gap($, loanId, i));
+            reversals[i - 1] -= taken;
+            left -= taken;
+        }
+        uint256 pocketId = _addPocket($, loanId, amount, snapshotBlock, supplyAtSnapshot);
+        emit TopUpPocketOpened(loanId, pocketId);
     }
 
     function _openReversal(
@@ -244,11 +263,7 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         if (_openedPocket($, loanId).supplyAtSnapshot == 0) revert PocketNoHolders(loanId);
 
         if (amount != 0) {
-            uint256[] storage reversals = $.reversalOutstanding[loanId];
-            reversals.push(amount);
-            uint256 pocketId = _pocketId(loanId, reversals.length);
-            _openPocket($, pocketId, amount, snapshotBlock, supplyAtSnapshot);
-
+            uint256 pocketId = _addPocket($, loanId, amount, snapshotBlock, supplyAtSnapshot);
             emit ReversalPocketOpened(loanId, pocketId);
         }
         if (amount < principal) {
@@ -328,18 +343,29 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
 
         uint256[] storage reversals = $.reversalOutstanding[loanId];
         uint256 count = reversals.length;
+        if (count == 0) return _burnPocket($, loanId, amount);
+
+        uint256 share0 = $.loanRegistry.outstanding(loanId) + amount - _sum(reversals);
+        uint256[] memory shares = new uint256[](count + 1);
         uint256 left = amount;
-        if (count != 0) left = Math.min(amount, $.loanRegistry.outstanding(loanId) + amount - _sum(reversals));
-        (burned, covered) = _burnPocket($, loanId, left);
+        for (uint256 pass; pass < 2 && left != 0; ++pass) {
+            for (uint256 i; i <= count && left != 0; ++i) {
+                uint256 pocketOutstanding = i == 0 ? share0 : reversals[i - 1];
+                uint256 share = Math.min(left, pocketOutstanding - shares[i]);
+                if (pass == 0) {
+                    PocketData storage pocketData = $.pockets[_pocketId(loanId, i)];
+                    share = Math.min(share, pocketData.held + pocketData.reserved);
+                }
+                shares[i] += share;
+                left -= share;
+            }
+        }
 
-        left = amount - left;
-        for (uint256 i; i < count && left != 0; ++i) {
-            uint256 share = Math.min(left, reversals[i]);
-            if (share == 0) continue;
+        for (uint256 i; i <= count; ++i) {
+            if (shares[i] == 0) continue;
 
-            reversals[i] -= share;
-            left -= share;
-            (uint256 shareBurned, uint256 shareCovered) = _burnPocket($, _pocketId(loanId, i + 1), share);
+            if (i != 0) reversals[i - 1] -= shares[i];
+            (uint256 shareBurned, uint256 shareCovered) = _burnPocket($, _pocketId(loanId, i), shares[i]);
             burned += shareBurned;
             covered += shareCovered;
         }
@@ -368,6 +394,19 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         $.carvedOut.add(pocketId);
 
         emit PocketOpened(pocketId, amount, snapshotBlock, supplyAtSnapshot);
+    }
+
+    function _addPocket(
+        PocketStorage storage $,
+        uint256 loanId,
+        uint256 amount,
+        uint256 snapshotBlock,
+        uint256 supplyAtSnapshot
+    ) private returns (uint256 pocketId) {
+        uint256[] storage reversals = $.reversalOutstanding[loanId];
+        reversals.push(amount);
+        pocketId = _pocketId(loanId, reversals.length);
+        _openPocket($, pocketId, amount, snapshotBlock, supplyAtSnapshot);
     }
 
     function _releasePocket(PocketStorage storage $, uint256 pocketId, uint256 principal, uint256 interest)
@@ -652,6 +691,13 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         uint256 index = pocketId >> 128;
         if (index != 0) return reversals[index - 1];
         return $.loanRegistry.outstanding(loanId) - _sum(reversals);
+    }
+
+    function _gap(PocketStorage storage $, uint256 loanId, uint256 index) private view returns (uint256) {
+        uint256 pocketId = _pocketId(loanId, index);
+        uint256 pocketOutstanding = _outstandingOf($, pocketId);
+        uint256 held = $.pockets[pocketId].held;
+        return pocketOutstanding > held ? pocketOutstanding - held : 0;
     }
 
     function _sum(uint256[] storage values) private view returns (uint256 total) {

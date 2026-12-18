@@ -80,7 +80,8 @@ contract StakedPipelineUSD is
         IPocket _pocket;
         uint256 supply;
         (_pocket, moved, supply) = _moveToPocket(amount);
-        _pocket.open(loanId, moved, block.number, supply);
+        uint256 supplyAtSnapshot = moved == 0 && amount != 0 ? 0 : supply;
+        _pocket.open(loanId, moved, block.number, supplyAtSnapshot);
 
         emit CarvedOut(loanId, amount, moved, block.number);
     }

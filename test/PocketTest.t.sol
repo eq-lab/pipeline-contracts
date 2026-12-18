@@ -238,13 +238,16 @@ contract PocketTest is PipelineTestSetUp {
         _assertBacked();
     }
 
-    function test_oneLoanOnePocket() public {
+    function test_aRedefaultWithNothingUncoveredCarvesNothing() public {
         _stake(1_000);
         _default(500);
+        assertEq(pocket.uncovered(LOAN), 0);
 
-        vm.prank(address(loanRegistry));
-        vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketAlreadyOpened.selector, LOAN));
-        sPlUsd.carveOut(LOAN, 100);
+        assertEq(_redefaultAt(LOAN, 300), 0);
+        assertEq(pocket.reversalPockets(LOAN).length, 0);
+        assertEq(pocket.pocket(LOAN).snapshotBlock, 200);
+        assertEq(pocket.pocket(LOAN).held, 500);
+        assertEq(sPlUsd.totalAssets(), 500);
     }
 
     function test_notOpened() public {
@@ -370,6 +373,105 @@ contract PocketTest is PipelineTestSetUp {
         _unlock();
         assertEq(_claim(b), 1_010);
         _assertBacked();
+    }
+
+    function test_anEmptyCarveOutFromAVaultWithSharesHasNoHolders() public {
+        _stake(500);
+        _defaultAt(LOAN + 1, 500, 150);
+        assertEq(sPlUsd.totalAssets(), 0);
+        assertEq(_default(1_000), 0);
+        assertFalse(pocket.hasHolders(LOAN));
+        assertEq(pocket.pocket(LOAN).supplyAtSnapshot, 0);
+
+        assertEq(_defaultAt(LOAN + 2, 0, 200), 0);
+        assertTrue(pocket.hasHolders(LOAN + 2));
+
+        vm.roll(250);
+        deal(address(plUsd), address(sPlUsd), 10, true);
+        _stake(990);
+        assertEq(_defaultAt(LOAN, 1_000, 300), 1_000);
+
+        PocketUpgradeable.PocketData memory pocketData = pocket.pocket(LOAN);
+        assertEq(pocketData.snapshotBlock, 300);
+        assertEq(pocketData.supplyAtSnapshot, sPlUsd.totalSupply());
+        assertEq(pocketData.held, 1_000);
+        assertTrue(pocket.hasHolders(LOAN));
+    }
+
+    function test_aRedefaultCarvesWhatTheFirstCarveOutCouldNotCover() public {
+        address a = _stake(300);
+        assertEq(_default(500), 300);
+        assertEq(pocket.uncovered(LOAN), 200);
+
+        vm.roll(250);
+        deal(address(plUsd), address(sPlUsd), 10, true);
+        address b = _stake(990);
+
+        vm.roll(300);
+        uint256 topUp = _reversalPocketId(LOAN, 1);
+        vm.expectEmit(address(pocket));
+        emit PocketUpgradeable.TopUpPocketOpened(LOAN, topUp);
+        vm.prank(address(loanRegistry));
+        assertEq(sPlUsd.carveOut(LOAN, 200), 200);
+
+        assertEq(pocket.uncovered(LOAN), 0);
+        _assertReversalPocket(LOAN, 0, 200);
+        PocketUpgradeable.PocketData memory topUpData = pocket.pocket(topUp);
+        assertEq(topUpData.snapshotBlock, 300);
+        assertEq(topUpData.supplyAtSnapshot, sPlUsd.totalSupply());
+        assertEq(topUpData.held, 200);
+        assertEq(pocket.pocket(LOAN).held, 300);
+        assertEq(sPlUsd.totalAssets(), 800);
+
+        assertEq(_recover(200, 0), 200);
+        _unlock();
+        uint256 supply = topUpData.supplyAtSnapshot;
+        assertEq(_claim(a), 0);
+        assertEq(_claim(a, topUp), 200 * sPlUsd.balanceOf(a) / supply);
+        assertEq(_claim(b, topUp), 200 * sPlUsd.balanceOf(b) / supply);
+    }
+
+    function test_aWriteDownTakesTheTopUpBeforeLeavingAGap() public {
+        _stake(300);
+        _default(500);
+        vm.roll(250);
+        deal(address(plUsd), address(sPlUsd), 10, true);
+        _stake(90);
+        assertEq(_redefaultAt(LOAN, 300), 100);
+        assertEq(pocket.uncovered(LOAN), 100);
+        _assertReversalPocket(LOAN, 0, 100);
+
+        (uint256 burned, uint256 covered) = _writeDown(LOAN, 400);
+        assertEq(burned, 400);
+        assertEq(covered, 0);
+        assertEq(pocket.pocket(LOAN).held, 0);
+        assertEq(pocket.pocket(_reversalPocketId(LOAN, 1)).held, 0);
+        _assertReversalPocket(LOAN, 0, 0);
+        assertEq(pocket.uncovered(LOAN), 100);
+        assertEq(plUsd.balanceOf(address(pocket)), 0);
+    }
+
+    function test_aRedefaultTakesOverTheGapsOfEveryPocket() public {
+        _stake(1_000);
+        _default(500);
+        uint256 reversal = _openReversalAt(LOAN, 300, 210);
+        vm.roll(220);
+        assertEq(_cover(400), 400);
+        assertEq(pocket.pocket(LOAN).held, 250);
+        assertEq(pocket.pocket(reversal).held, 150);
+        assertEq(pocket.uncovered(LOAN), 400);
+
+        vm.roll(250);
+        _stake(1_000);
+        assertEq(_redefaultAt(LOAN, 300), 400);
+        assertEq(pocket.uncovered(LOAN), 0);
+        _assertReversalPocket(LOAN, 0, 150);
+        _assertReversalPocket(LOAN, 1, 400);
+
+        (uint256 burned, uint256 covered) = _writeDown(LOAN, 800);
+        assertEq(burned, 800);
+        assertEq(covered, 0);
+        assertEq(plUsd.balanceOf(address(pocket)), 0);
     }
 
     function test_aPocketWithSharesHasHolders() public {
@@ -1559,6 +1661,13 @@ contract PocketTest is PipelineTestSetUp {
 
     function _default(uint256 amount) private returns (uint256 moved) {
         return _defaultAt(LOAN, amount, 200);
+    }
+
+    function _redefaultAt(uint256 loanId, uint256 blockNumber) private returns (uint256 moved) {
+        vm.roll(blockNumber);
+        uint256 amount = pocket.uncovered(loanId);
+        vm.prank(address(loanRegistry));
+        return sPlUsd.carveOut(loanId, amount);
     }
 
     function _redeemAll(address lp) private {
