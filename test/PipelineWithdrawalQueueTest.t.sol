@@ -322,6 +322,54 @@ contract PipelineWithdrawalQueueTest is PipelineTestSetUp {
         assertEq(plUsd.balanceOf(address(withdrawalQueue)), frozenAmount);
     }
 
+    function test_aLaterRequestCannotTakeTheAssetsAnEarlierOneNeedsAfterARateRaise() public {
+        uint256 one = withdrawalQueue.RATE_ONE();
+        address alice = makeAddr("alice");
+        address bob = makeAddr("bob");
+        address charlie = makeAddr("charlie");
+
+        uint256 aliceId = _requestFrom(alice, 100_000_000);
+        uint256 bobId = _requestFrom(bob, 100_000_000);
+        uint256 charlieId = _requestFrom(charlie, 500_000_000);
+
+        bytes memory aliceSignature = _createSignature(aliceId, alice, 100_000_000, withdrawalVerifierPrivateKey);
+        bytes memory bobSignature = _createSignature(bobId, bob, 100_000_000, withdrawalVerifierPrivateKey);
+        bytes memory charlieSignature = _createSignature(charlieId, charlie, 500_000_000, withdrawalVerifierPrivateKey);
+
+        vm.prank(queueManager);
+        withdrawalQueue.setRate(one / 2);
+        deal(address(usdc), tokenHolder, 350_000_000);
+
+        vm.prank(charlie);
+        assertEq(withdrawalQueue.claimWithdrawal(charlieId, charlieSignature), 250_000_000);
+
+        vm.prank(queueManager);
+        withdrawalQueue.setRate(one);
+
+        assert(!withdrawalQueue.isClaimable(bobId));
+
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(WithdrawalQueueUpgradeable.WithdrawalQueueTooEarly.selector));
+        withdrawalQueue.claimWithdrawal(bobId, bobSignature);
+
+        assert(withdrawalQueue.isClaimable(aliceId));
+
+        vm.prank(alice);
+        assertEq(withdrawalQueue.claimWithdrawal(aliceId, aliceSignature), 100_000_000);
+
+        assert(!withdrawalQueue.isClaimable(bobId));
+
+        deal(address(usdc), tokenHolder, 100_000_000);
+        assert(withdrawalQueue.isClaimable(bobId));
+
+        vm.prank(bob);
+        assertEq(withdrawalQueue.claimWithdrawal(bobId, bobSignature), 100_000_000);
+
+        (, uint256 totalClaimed) = withdrawalQueue.queueMetadata();
+        assertEq(totalClaimed, 700_000_000);
+        assertEq(usdc.balanceOf(tokenHolder), 0);
+    }
+
     function testFuzz_shutdownClaim(uint256 withdrawalAmount) public {
         vm.assume(withdrawalAmount >= 1_000_000 && withdrawalAmount <= plUsd.balanceOf(user) / 2);
 
@@ -404,6 +452,18 @@ contract PipelineWithdrawalQueueTest is PipelineTestSetUp {
             abi.encodeWithSelector(WithdrawalQueueShutdownUpgradeable.WithdrawalQueueShutdownInvalidRate.selector)
         );
         withdrawalQueue.setRate(0);
+    }
+
+    function _requestFrom(address withdrawer, uint256 amount) private returns (uint256 requestId) {
+        deal(address(plUsd), withdrawer, amount);
+
+        vm.prank(whitelistAdmin);
+        whitelistRegistry.allow(withdrawer);
+
+        vm.startPrank(withdrawer);
+        plUsd.approve(address(withdrawalQueue), amount);
+        (requestId,) = withdrawalQueue.requestWithdrawal(amount);
+        vm.stopPrank();
     }
 
     function _claimWithAssertions(address sender, uint256 requestId, uint256 withdrawalAmount) private {
