@@ -859,11 +859,24 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         _stake(user, 100);
     }
 
-    function test_anEmptiedVaultWithAFloorUnderOneUnitStaysOpen() public {
+    function test_anEmptiedVaultWithAFloorUnderOneUnitRefusesEntries() public {
         _emptiedWithSupply(100 * SHARE_UNIT - 1);
-        assertEq(sPlUsd.maxDeposit(user), type(uint256).max);
-        assertEq(sPlUsd.maxMint(user), type(uint256).max);
-        _stake(user, 100);
+        _assertEntriesRefused(user);
+    }
+
+    function test_anEmptiedVaultStaysOpenOnlyIfNoDepositCanImpairIt() public {
+        uint256 snapshot = vm.snapshotState();
+        _emptiedWithSupply(99 * SHARE_UNIT);
+        _assertEntriesRefused(user);
+        vm.revertToState(snapshot);
+        _emptiedWithSupply(99 * SHARE_UNIT / 2 + 1);
+        _assertEntriesRefused(user);
+        vm.revertToState(snapshot);
+        _assertADepositKeepsItOpen(99 * SHARE_UNIT / 2, 1);
+        vm.revertToState(snapshot);
+        _assertADepositKeepsItOpen(99 * SHARE_UNIT / 2, 10_000_000 * UNIT);
+        vm.revertToState(snapshot);
+        _assertADepositKeepsItOpen(1, 10_000_000 * UNIT);
     }
 
     function test_exitsBelowParThatLeaveAFewSharesAndNoPlUsdKeepItOpen() public {
@@ -939,6 +952,18 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         assertEq(sPlUsd.maxMint(who), 0);
         assertEq(sPlUsd.maxWithdraw(who), 0);
         assertEq(sPlUsd.maxRedeem(who), 0);
+    }
+
+    function _assertADepositKeepsItOpen(uint256 supply, uint256 amount) private {
+        _emptiedWithSupply(supply);
+        assertEq(sPlUsd.maxDeposit(user), type(uint256).max);
+
+        uint256 shares = _stake(makeAddr("depositor"), amount);
+        assertGe(sPlUsd.convertToAssets(shares) + 1, amount);
+        assertEq(sPlUsd.maxDeposit(user), type(uint256).max);
+
+        vm.prank(mintCaller);
+        minter.recordWireIn(user, UNIT, 0, bytes32(uint256(1)));
     }
 
     function _redeemAll(address lp) private {
