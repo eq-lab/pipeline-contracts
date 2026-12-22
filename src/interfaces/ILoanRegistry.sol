@@ -50,6 +50,7 @@ interface ILoanRegistry {
         uint256 repaid;
         uint256 writtenDown;
         int256 interestAdjustment;
+        uint256 currentOfftakerPrice;
         string metadataURI;
     }
 
@@ -90,9 +91,10 @@ interface ILoanRegistry {
         external
         returns (uint256 principal, uint256 interest);
 
-    function rollover(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp) external;
+    function rollover(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp, uint256 newOfftakerPrice) external;
 
-    function amendEconomics(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp) external;
+    function amendEconomics(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp, uint256 newOfftakerPrice)
+        external;
 
     function setDefault(uint256 loanId) external;
 

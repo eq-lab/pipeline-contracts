@@ -51,8 +51,10 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
     event InterestAdjusted(uint256 indexed loanId, int256 delta, bytes32 reasonHash);
     event InterestSettled(uint256 indexed loanId, uint256 accrued, uint256 paid, uint256 waived);
     event LoanClosed(uint256 indexed loanId, ClosureReason indexed reason);
-    event LoanRolledOver(uint256 indexed loanId, uint32 newRate, uint64 newMaturityTimestamp);
-    event EconomicsAmended(uint256 indexed loanId, uint32 newRate, uint64 newMaturityTimestamp);
+    event LoanRolledOver(uint256 indexed loanId, uint32 newRate, uint64 newMaturityTimestamp, uint256 newOfftakerPrice);
+    event EconomicsAmended(
+        uint256 indexed loanId, uint32 newRate, uint64 newMaturityTimestamp, uint256 newOfftakerPrice
+    );
     event CapitalWalletSet(address capitalWallet);
     event MaxFeeBpsSet(uint32 maxFeeBps);
     event MaxResidualSet(uint256 maxResidual);
@@ -68,7 +70,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
     error LoanRegistryInvalidMaturityDate();
     error LoanRegistryInvalidOfftakerPrice();
     error LoanRegistryNotMatured();
-    error LoanRegistryOfftakerExceedsPrice(uint256 cumulativeOfftakerReceived, uint256 originalOfftakerPrice);
+    error LoanRegistryOfftakerExceedsPrice(uint256 cumulativeOfftakerReceived, uint256 currentOfftakerPrice);
     error LoanRegistryDisbursementExceedsTranche(uint256 disbursed, uint256 originalSeniorTranche);
     error LoanRegistryAmountExceedsOutstanding(uint256 outstanding);
     error LoanRegistryRepaidExceedsDisbursed(uint256 repaidAndWrittenDown, uint256 disbursed);
@@ -200,6 +202,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         MutableLoanData storage loan = $.mutableLoanData[loanId];
         loan.currentMaturityTimestamp = economics.originalMaturityDate;
         loan.currentRate = economics.seniorInterestRate;
+        loan.currentOfftakerPrice = economics.originalOfftakerPrice;
         loan.metadataURI = metadataURI;
 
         _mint(_capitalWallet, loanId);
@@ -353,7 +356,10 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         emit PaymentUnrecorded(loanId, repaymentId, _outstanding(loan), interestRestored);
     }
 
-    function _rollover(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp) internal whenNotPaused {
+    function _rollover(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp, uint256 newOfftakerPrice)
+        internal
+        whenNotPaused
+    {
         LoanRegistryStorage storage $ = _getLoanRegistryStorage();
         MutableLoanData storage loan = _existingLoan($, loanId);
 
@@ -361,12 +367,15 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         if (loan.currentMaturityTimestamp > block.timestamp) revert LoanRegistryNotMatured();
         if (newMaturityTimestamp <= block.timestamp) revert LoanRegistryInvalidMaturityDate();
 
-        _setTerms($, loanId, newRate, newMaturityTimestamp);
+        _setTerms($, loanId, newRate, newMaturityTimestamp, newOfftakerPrice);
 
-        emit LoanRolledOver(loanId, newRate, newMaturityTimestamp);
+        emit LoanRolledOver(loanId, newRate, newMaturityTimestamp, newOfftakerPrice);
     }
 
-    function _amendEconomics(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp) internal whenNotPaused {
+    function _amendEconomics(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp, uint256 newOfftakerPrice)
+        internal
+        whenNotPaused
+    {
         LoanRegistryStorage storage $ = _getLoanRegistryStorage();
         MutableLoanData storage loan = _existingLoan($, loanId);
 
@@ -375,9 +384,9 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
             revert LoanRegistryInvalidMaturityDate();
         }
 
-        _setTerms($, loanId, newRate, newMaturityTimestamp);
+        _setTerms($, loanId, newRate, newMaturityTimestamp, newOfftakerPrice);
 
-        emit EconomicsAmended(loanId, newRate, newMaturityTimestamp);
+        emit EconomicsAmended(loanId, newRate, newMaturityTimestamp, newOfftakerPrice);
     }
 
     function _setDefault(uint256 loanId) internal whenNotPaused {
@@ -571,9 +580,9 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         }
 
         uint256 cumulativeOfftakerReceived = $.repaymentTotals[loanId].offtakerReceived + repayment.offtakerReceived;
-        uint256 originalOfftakerPrice = $.immutableLoanData[loanId].originalOfftakerPrice;
-        if (cumulativeOfftakerReceived > originalOfftakerPrice) {
-            revert LoanRegistryOfftakerExceedsPrice(cumulativeOfftakerReceived, originalOfftakerPrice);
+        uint256 currentOfftakerPrice = loan.currentOfftakerPrice;
+        if (cumulativeOfftakerReceived > currentOfftakerPrice) {
+            revert LoanRegistryOfftakerExceedsPrice(cumulativeOfftakerReceived, currentOfftakerPrice);
         }
     }
 
@@ -595,15 +604,27 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         _appendEconomicsEpoch($, loanId, loan.currentMaturityTimestamp, loan.currentRate);
     }
 
-    function _setTerms(LoanRegistryStorage storage $, uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp)
-        private
-    {
+    function _setTerms(
+        LoanRegistryStorage storage $,
+        uint256 loanId,
+        uint32 newRate,
+        uint64 newMaturityTimestamp,
+        uint256 newOfftakerPrice
+    ) private {
+        if (
+            newOfftakerPrice < $.repaymentTotals[loanId].offtakerReceived
+                || newOfftakerPrice < $.immutableLoanData[loanId].originalFacilitySize
+        ) {
+            revert LoanRegistryInvalidOfftakerPrice();
+        }
+
         MutableLoanData storage loan = $.mutableLoanData[loanId];
 
         if (loan.nextEconomicsEpochsId != 0) _appendEconomicsEpoch($, loanId, newMaturityTimestamp, newRate);
 
         loan.currentRate = newRate;
         loan.currentMaturityTimestamp = newMaturityTimestamp;
+        loan.currentOfftakerPrice = newOfftakerPrice;
     }
 
     function _appendEconomicsEpoch(
