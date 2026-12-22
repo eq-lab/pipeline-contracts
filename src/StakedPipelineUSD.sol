@@ -200,6 +200,14 @@ contract StakedPipelineUSD is
         return _entryLimit();
     }
 
+    function maxWithdraw(address owner) public view override(ERC4626Upgradeable, IERC4626) returns (uint256) {
+        return _blocked() ? 0 : super.maxWithdraw(owner);
+    }
+
+    function maxRedeem(address owner) public view override(ERC4626Upgradeable, IERC4626) returns (uint256) {
+        return _blocked() ? 0 : super.maxRedeem(owner);
+    }
+
     function _convertToShares(uint256 assets, Math.Rounding rounding) internal view override returns (uint256) {
         if (totalSupply() == 0) return assets * 10 ** _decimalsOffset();
         return super._convertToShares(assets, rounding);
@@ -250,7 +258,13 @@ contract StakedPipelineUSD is
     }
 
     function _entryLimit() private view returns (uint256) {
-        return _impaired(totalAssets()) ? 0 : type(uint256).max;
+        return _blocked() || _impaired(totalAssets()) ? 0 : type(uint256).max;
+    }
+
+    function _blocked() private view returns (bool) {
+        StakedPipelineUSDStorage storage $ = _getStakedPipelineUSDStorage();
+        IMinter _minter = $.minter;
+        return paused() || $.carveOutBlock == block.number || address(_minter) == address(0) || _minter.paused();
     }
 
     function _impaired(uint256 vaultAssets) private view returns (bool) {

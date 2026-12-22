@@ -314,6 +314,9 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         vm.expectRevert(notConfigured);
         bare.carveOut(0, 1);
 
+        assertEq(bare.maxDeposit(user), 0);
+        assertEq(bare.maxRedeem(user), 0);
+
         vm.startPrank(user);
         plUsd.approve(address(bare), UNIT);
         vm.expectRevert(notConfigured);
@@ -430,6 +433,44 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
 
         vm.prank(user);
         assertEq(sPlUsd.redeem(shares, user, user), 100 * UNIT);
+    }
+
+    function test_maxViewsReportNothingWhileEntriesAndExitsAreBlocked() public {
+        uint256 shares = _stake(user, 100 * UNIT);
+
+        vm.prank(minterOps);
+        minter.pause();
+        _assertMaxViewsZero(user);
+        vm.prank(user);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        sPlUsd.redeem(shares, user, user);
+        vm.prank(minterOps);
+        minter.unpause();
+
+        vm.prank(pauser);
+        sPlUsd.pause();
+        _assertMaxViewsZero(user);
+        vm.prank(user);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        sPlUsd.redeem(shares, user, user);
+        vm.prank(pauser);
+        sPlUsd.unpause();
+
+        vm.roll(150);
+        vm.prank(address(loanRegistry));
+        sPlUsd.carveOut(7, 30 * UNIT);
+        _assertMaxViewsZero(user);
+        vm.prank(user);
+        vm.expectRevert(StakedPipelineUSD.StakedPipelineUSDCarveOutBlock.selector);
+        sPlUsd.redeem(shares, user, user);
+
+        vm.roll(151);
+        assertEq(sPlUsd.maxDeposit(user), type(uint256).max);
+        assertEq(sPlUsd.maxMint(user), type(uint256).max);
+        assertEq(sPlUsd.maxRedeem(user), shares);
+        _assertRoundedDown(sPlUsd.maxWithdraw(user), 70 * UNIT);
+        vm.prank(user);
+        _assertRoundedDown(sPlUsd.redeem(shares, user, user), 70 * UNIT);
     }
 
     function test_pull() public {
@@ -891,6 +932,13 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         sPlUsd.mintWithMax(UNIT * SHARE_UNIT, 2 * UNIT, who);
         vm.stopPrank();
         assertEq(sPlUsd.balanceOf(who), 0);
+    }
+
+    function _assertMaxViewsZero(address who) private view {
+        assertEq(sPlUsd.maxDeposit(who), 0);
+        assertEq(sPlUsd.maxMint(who), 0);
+        assertEq(sPlUsd.maxWithdraw(who), 0);
+        assertEq(sPlUsd.maxRedeem(who), 0);
     }
 
     function _redeemAll(address lp) private {
