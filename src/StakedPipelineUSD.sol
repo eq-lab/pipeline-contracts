@@ -268,8 +268,10 @@ contract StakedPipelineUSD is
     }
 
     function _impaired(uint256 vaultAssets) private view returns (bool) {
-        uint256 floorUnit = 10 ** _decimalsOffset() * IMPAIRED_FLOOR_DIVISOR;
+        uint256 offset = 10 ** _decimalsOffset();
+        uint256 floorUnit = offset * IMPAIRED_FLOOR_DIVISOR;
         uint256 supply = totalSupply();
+        if (vaultAssets == 0) return supply != 0 && 2 * supply + offset > floorUnit;
         return supply >= floorUnit && vaultAssets * floorUnit < supply;
     }
 
