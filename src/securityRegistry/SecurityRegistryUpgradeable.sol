@@ -340,22 +340,22 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
 
     function setTerms(uint256 loanId, Terms calldata newTerms) external restricted whenNotPaused {
         SecurityRegistryStorage storage $ = _getSecurityRegistryStorage();
-        _loanStatus($, loanId);
-        if (
-            newTerms.marginCallRatioBps < newTerms.advanceRatioBps
-                || newTerms.defaultRatioBps < newTerms.marginCallRatioBps
-        ) revert SecurityRegistryInvalidRatio();
+        _requireLoanNotClosed($, loanId);
 
         Terms storage loanTerms = $.terms[loanId];
         uint64 marginCallAt = loanTerms.marginCallAt;
         uint64 defaultBreachAt = loanTerms.defaultBreachAt;
         $.terms[loanId] = newTerms;
+        if (
+            loanTerms.marginCallRatioBps < loanTerms.advanceRatioBps
+                || loanTerms.defaultRatioBps < loanTerms.marginCallRatioBps
+        ) revert SecurityRegistryInvalidRatio();
         loanTerms.marginCallAt = marginCallAt;
         loanTerms.defaultBreachAt = defaultBreachAt;
         $.hasTerms[loanId] = true;
 
-        emit TermsSet(loanId, loanTerms);
         _updateMarginCall($, loanId);
+        emit TermsSet(loanId, loanTerms);
     }
 
     function revalue(uint256 recordId, uint256 valuePerUnit, bytes32 benchmark, bytes32 reportHash)

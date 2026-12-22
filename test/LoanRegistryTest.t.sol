@@ -1307,6 +1307,46 @@ contract LoanRegistryTest is PipelineTestSetUp {
         loanRegistry.rollover(loanId, RATE, newMaturity);
     }
 
+    function test_rolloverNeedsAFutureMaturity() public {
+        uint256 loanId = _drawAndDisburse();
+        skip(YEAR);
+
+        vm.startPrank(loanRegistryManager);
+
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidMaturityDate.selector);
+        loanRegistry.rollover(loanId, RATE, 0);
+
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidMaturityDate.selector);
+        loanRegistry.rollover(loanId, RATE, uint64(vm.getBlockTimestamp()));
+
+        loanRegistry.rollover(loanId, RATE, uint64(vm.getBlockTimestamp() + 1));
+
+        vm.stopPrank();
+    }
+
+    function test_amendEconomicsNeedsAFutureMaturityUnlessItIsKept() public {
+        uint256 loanId = _drawAndDisburse();
+        uint64 maturity = loanRegistryReader.mutableLoanData(loanId).currentMaturityTimestamp;
+        skip(YEAR + 1);
+        _setDefault(loanId);
+
+        vm.startPrank(loanRegistryManager);
+
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidMaturityDate.selector);
+        loanRegistry.amendEconomics(loanId, RATE, 0);
+
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidMaturityDate.selector);
+        loanRegistry.amendEconomics(loanId, RATE, uint64(vm.getBlockTimestamp()));
+
+        loanRegistry.amendEconomics(loanId, 2 * RATE, maturity);
+
+        vm.stopPrank();
+
+        ILoanRegistry.MutableLoanData memory loan = loanRegistryReader.mutableLoanData(loanId);
+        assertEq(loan.currentRate, 2 * RATE);
+        assertEq(loan.currentMaturityTimestamp, maturity);
+    }
+
     function test_amendEconomicsBeforeFirstDisburse() public {
         uint256 loanId = _drawLoan();
         uint32 newRate = uint32(ONE / 5);

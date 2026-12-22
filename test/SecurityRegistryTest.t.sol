@@ -1246,6 +1246,28 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         securityRegistry.setTerms(99, _copperTerms());
     }
 
+    function test_setTermsNeedsAnOpenLoan() public {
+        uint256 closed = _drawLoan(false);
+        _closeLoan(closed);
+
+        vm.prank(securityRiskCouncil);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryLoanClosed.selector);
+        securityRegistry.setTerms(closed, _copperTerms());
+    }
+
+    function test_termsSetCarriesTheUpdatedMarginCallAndBreach() public {
+        uint256 loanId = _drawLoan(true);
+
+        ISecurityRegistry.Terms memory expected = _copperTerms();
+        expected.marginCallAt = START;
+        expected.defaultBreachAt = START;
+
+        vm.expectEmit(address(securityRegistry));
+        emit SecurityRegistryUpgradeable.TermsSet(loanId, expected);
+
+        _setTerms(loanId, _copperTerms());
+    }
+
     function test_revalueIsKeyedByRecord() public {
         uint256 loanId = _loanWithTerms();
         uint256 recordId = _active(loanId, _bl(10_000));
