@@ -20,6 +20,8 @@ interface IPocket {
 
     function cover(uint256 amount) external returns (uint256 covered);
 
+    function claim(uint256 loanId, address holder) external returns (uint256 paid);
+
     function hasHolders(uint256 loanId) external view returns (bool);
 
     function uncovered(uint256 loanId) external view returns (uint256);

@@ -268,7 +268,7 @@ contract PocketTest is PipelineTestSetUp {
 
         vm.prank(lp);
         vm.expectRevert(notOpened);
-        pocket.claim(LOAN);
+        pocket.claim(LOAN, address(0));
 
         vm.expectRevert(notOpened);
         pocket.settle(LOAN);
@@ -296,7 +296,7 @@ contract PocketTest is PipelineTestSetUp {
 
         vm.prank(a);
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-        pocket.claim(LOAN);
+        pocket.claim(LOAN, address(0));
 
         _recover(100, 0);
 
@@ -310,12 +310,55 @@ contract PocketTest is PipelineTestSetUp {
 
         vm.prank(a);
         vm.expectRevert(abi.encodeWithSelector(WhitelistAccessedUpgradeable.WhitelistAccessedNoAccess.selector, a));
-        pocket.claim(LOAN);
+        pocket.claim(LOAN, address(0));
 
         vm.prank(whitelistAdmin);
         whitelistRegistry.allow(a);
 
         assertEq(_claim(a), 200);
+    }
+
+    function test_anyoneClaimsTheRecoveriesOfAHolderThatCannotCall() public {
+        address a = _stake(500);
+        address b = _stake(500);
+        address pool = makeAddr("pool");
+
+        uint256 shares = sPlUsd.balanceOf(b);
+        vm.prank(b);
+        sPlUsd.transfer(pool, shares);
+
+        _default(500);
+        _recover(500, 0);
+        _unlock();
+
+        assertEq(_claim(a), 250);
+        assertEq(pocket.claimable(LOAN, pool), 250);
+
+        vm.expectRevert(abi.encodeWithSelector(WhitelistAccessedUpgradeable.WhitelistAccessedNoAccess.selector, pool));
+        pocket.claim(LOAN, pool);
+
+        vm.prank(whitelistAdmin);
+        whitelistRegistry.allow(pool);
+
+        vm.prank(pauser);
+        pocket.pause();
+
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        pocket.claim(LOAN, pool);
+
+        vm.prank(pauser);
+        pocket.unpause();
+
+        vm.expectEmit(address(pocket));
+        emit PocketUpgradeable.Claimed(LOAN, pool, 250);
+
+        vm.prank(a);
+        assertEq(pocket.claim(LOAN, pool), 250);
+        assertEq(pocket.claim(LOAN, pool), 0);
+        assertEq(pocket.claimed(LOAN, pool), 250);
+        assertEq(plUsd.balanceOf(pool), 250);
+        assertEq(plUsd.balanceOf(a), 250);
+        _assertBacked();
     }
 
     function test_aPocketOpenedWithNoSharesHasNoHolders() public {
@@ -1781,7 +1824,7 @@ contract PocketTest is PipelineTestSetUp {
 
     function _claim(address holder, uint256 loanId) private returns (uint256 paid) {
         vm.prank(holder);
-        return pocket.claim(loanId);
+        return pocket.claim(loanId, address(0));
     }
 
     function _assertCarvedOut(uint256 index, uint256 loanId, uint256 snapshotBlock, uint256 held) private view {
