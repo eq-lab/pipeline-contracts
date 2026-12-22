@@ -7,4 +7,6 @@ interface IMinter {
     function releaseForCarveOut(uint256 amount) external returns (uint256);
 
     function releasableYield() external view returns (uint256);
+
+    function paused() external view returns (bool);
 }
