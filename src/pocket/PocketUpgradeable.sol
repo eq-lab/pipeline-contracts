@@ -113,18 +113,20 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         $.plUsd = IERC20Managed(IERC4626(_stakedPlUsd).asset());
     }
 
-    function claim(uint256 loanId) external whenNotPaused returns (uint256 paid) {
+    function claim(uint256 loanId, address holder) external whenNotPaused returns (uint256 paid) {
+        if (holder == address(0)) holder = msg.sender;
+
         PocketStorage storage $ = _getPocketStorage();
         PocketData storage pocketData = _openedPocket($, loanId);
 
-        paid = _claimable($, pocketData, loanId, msg.sender);
+        paid = _claimable($, pocketData, loanId, holder);
         if (paid != 0) {
-            $.claimed[loanId][msg.sender] += paid;
+            $.claimed[loanId][holder] += paid;
             pocketData.claimedTotal += paid;
-            $.plUsd.safeTransfer(msg.sender, paid);
+            $.plUsd.safeTransfer(holder, paid);
         }
 
-        emit Claimed(loanId, msg.sender, paid);
+        emit Claimed(loanId, holder, paid);
     }
 
     function settle(uint256 loanId) external returns (uint256 released) {

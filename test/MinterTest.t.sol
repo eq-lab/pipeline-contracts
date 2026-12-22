@@ -1005,7 +1005,7 @@ contract MinterTest is PipelineTestSetUp {
 
         skip(FEE_DELAY);
         vm.prank(a);
-        assertEq(pocket.claim(loanId), 800_000_000);
+        assertEq(pocket.claim(loanId, address(0)), 800_000_000);
         assertEq(plUsd.balanceOf(b), 1_000_000_000);
         assertEq(minterReader.unabsorbedTotal(), 0);
         assertEq(loanRegistryReader.unabsorbedTotal(), 0);
@@ -1046,7 +1046,7 @@ contract MinterTest is PipelineTestSetUp {
 
         skip(FEE_DELAY);
         vm.prank(a);
-        assertEq(pocket.claim(recovered), 100_000_000);
+        assertEq(pocket.claim(recovered, address(0)), 100_000_000);
         assertEq(plUsd.balanceOf(b), 400_000_000);
         assertEq(minterReader.unabsorbedTotal(), 0);
         assertEq(loanRegistryReader.unabsorbedTotal(), 0);
@@ -1074,7 +1074,7 @@ contract MinterTest is PipelineTestSetUp {
         assertEq(loanRegistryReader.unabsorbedTotal(), 0);
         assertEq(pocket.pocket(recovered).reserved, 0);
         vm.prank(a);
-        assertEq(pocket.claim(recovered), 100 * UNIT);
+        assertEq(pocket.claim(recovered, address(0)), 100 * UNIT);
         assertEq(plUsd.balanceOf(b), 400 * UNIT);
         assertEq(minterReader.unabsorbedTotal(), 0);
         _assertBacked();
@@ -1105,7 +1105,7 @@ contract MinterTest is PipelineTestSetUp {
         assertEq(loanRegistryReader.unabsorbedTotal(), 0);
         skip(FEE_DELAY);
         vm.prank(a);
-        assertEq(pocket.claim(older), 100 * UNIT);
+        assertEq(pocket.claim(older, address(0)), 100 * UNIT);
         assertEq(plUsd.balanceOf(b), 200 * UNIT);
         _assertBacked();
     }
@@ -1394,7 +1394,7 @@ contract MinterTest is PipelineTestSetUp {
         skip(FEE_DELAY);
         assertEq(pocket.claimable(defaulting, treasury), 0);
         vm.prank(lp);
-        assertEq(pocket.claim(defaulting), 500_000_000);
+        assertEq(pocket.claim(defaulting, address(0)), 500_000_000);
         assertEq(sPlUsd.previewRedeem(sPlUsd.balanceOf(lp)), 500_000_000);
         _assertBacked();
     }
@@ -1556,12 +1556,12 @@ contract MinterTest is PipelineTestSetUp {
         skip(FEE_DELAY);
         assertEq(pocket.claimable(loanId, a), 0);
         vm.prank(b);
-        assertEq(pocket.claim(pocketId), 200 * UNIT);
+        assertEq(pocket.claim(pocketId, address(0)), 200 * UNIT);
 
         _recover(loanId, 300 * UNIT, 0, 7);
         skip(FEE_DELAY);
         vm.prank(a);
-        assertEq(pocket.claim(loanId), 300 * UNIT);
+        assertEq(pocket.claim(loanId, address(0)), 300 * UNIT);
         _assertAbout(_worth(b), 200 * UNIT);
         _assertBacked();
     }
@@ -1689,11 +1689,11 @@ contract MinterTest is PipelineTestSetUp {
         _recover(loanId, 100 * UNIT, 0, 4);
         skip(FEE_DELAY);
         vm.prank(a);
-        assertEq(pocket.claim(loanId), 100 * UNIT);
+        assertEq(pocket.claim(loanId, address(0)), 100 * UNIT);
 
         uint256 repaymentId = _recover(loanId, 50 * UNIT, 0, 5);
         vm.prank(a);
-        assertEq(pocket.claim(loanId), 0);
+        assertEq(pocket.claim(loanId, address(0)), 0);
         vm.prank(minterOps);
         minter.reverseRepay(loanId, repaymentId, _h(6));
         assertEq(loanRegistry.outstanding(loanId), 400 * UNIT);
@@ -2372,9 +2372,9 @@ contract MinterTest is PipelineTestSetUp {
     function _claimAll(uint256 loanId, address holder) private returns (uint256 paid) {
         PocketUpgradeable.ReversalPocket[] memory reversals = pocket.reversalPockets(loanId);
         vm.startPrank(holder);
-        paid = pocket.claim(loanId);
+        paid = pocket.claim(loanId, address(0));
         for (uint256 i; i < reversals.length; ++i) {
-            paid += pocket.claim(reversals[i].pocketId);
+            paid += pocket.claim(reversals[i].pocketId, address(0));
         }
         vm.stopPrank();
     }
@@ -2447,7 +2447,7 @@ contract MinterTest is PipelineTestSetUp {
         assertEq(plUsd.totalSupply() + minterReader.pendingFees() - _minterAssets(), unabsorbed);
         skip(FEE_DELAY);
         vm.prank(a);
-        claimed = pocket.claim(older);
+        claimed = pocket.claim(older, address(0));
     }
 
     function _writeDownAfterARecovery(bool settleFirst) private returns (uint256 paid, uint256 claimed) {
@@ -2477,7 +2477,7 @@ contract MinterTest is PipelineTestSetUp {
         pocket.settle(recovered);
         skip(FEE_DELAY);
         vm.prank(a);
-        claimed = pocket.claim(recovered);
+        claimed = pocket.claim(recovered, address(0));
         _assertBacked();
     }
 
