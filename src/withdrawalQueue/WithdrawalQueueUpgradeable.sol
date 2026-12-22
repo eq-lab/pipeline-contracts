@@ -29,6 +29,8 @@ abstract contract WithdrawalQueueUpgradeable is PausableUpgradeable, VerifiedReq
         IERC20 asset;
         address assetHolder;
         mapping(uint256 requestId => uint256) queued;
+        // Fenwick tree of claimed amounts over requestId + 1; queried for the total claimed after a request
+        mapping(uint256 node => uint256) claimedTree;
     }
 
     // keccak256(abi.encode(uint256(keccak256("pipeline.storage.WithdrawalQueue")) - 1)) & ~bytes32(uint256(0xff))
@@ -108,7 +110,8 @@ abstract contract WithdrawalQueueUpgradeable is PausableUpgradeable, VerifiedReq
     function isClaimable(uint256 requestId) external view returns (bool) {
         WithdrawalQueueStorage storage $ = _getWithdrawalQueueStorage();
         Request memory request = requests(requestId);
-        return !request.claimed && $.share.hasAccess(request.user) && $.queued[requestId] <= claimableAmount();
+        return !request.claimed && $.share.hasAccess(request.user)
+            && $.queued[requestId] + _claimedAfter($, requestId) <= claimableAmount();
     }
 
     function assetHolder() external view returns (address) {
@@ -132,10 +135,13 @@ abstract contract WithdrawalQueueUpgradeable is PausableUpgradeable, VerifiedReq
 
         WithdrawalQueueStorage storage $ = _getWithdrawalQueueStorage();
         if (!$.share.hasAccess(msg.sender)) revert WithdrawalQueueUserFrozen(msg.sender);
-        if ($.queued[requestId] > _claimableAmount($)) revert WithdrawalQueueTooEarly();
+        if ($.queued[requestId] + _claimedAfter($, requestId) > _claimableAmount($)) revert WithdrawalQueueTooEarly();
 
         amount = convertToAssets(requestAmount);
         $.totalClaimed += requestAmount;
+        for (uint256 node = requestId + 1; node != 0; node &= node - 1) {
+            $.claimedTree[node] += requestAmount;
+        }
 
         $.asset.safeTransferFrom($.assetHolder, msg.sender, amount);
         $.share.burn(requestAmount);
@@ -153,6 +159,14 @@ abstract contract WithdrawalQueueUpgradeable is PausableUpgradeable, VerifiedReq
 
     function _claimableAmount(WithdrawalQueueStorage storage $) private view returns (uint256) {
         return $.totalClaimed + convertToShares($.asset.balanceOf($.assetHolder));
+    }
+
+    // total claimed by requests after requestId, so out-of-order claims behind a request don't count toward its turn
+    function _claimedAfter(WithdrawalQueueStorage storage $, uint256 requestId) private view returns (uint256 claimed) {
+        uint256 count = nextRequestId();
+        for (uint256 node = requestId + 1; node <= count; node += node & (~node + 1)) {
+            claimed += $.claimedTree[node];
+        }
     }
 
     function _asset() internal view returns (address) {

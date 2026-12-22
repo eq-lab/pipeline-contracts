@@ -65,7 +65,7 @@ abstract contract VerifiedRequestsQueueUpgradeable is EIP712Upgradeable {
         return _domainSeparatorV4();
     }
 
-    function nextRequestId() external view returns (uint256) {
+    function nextRequestId() public view returns (uint256) {
         return _getVerifiedRequestsQueueStorage().nextRequestId;
     }
 
