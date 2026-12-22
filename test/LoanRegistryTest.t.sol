@@ -1322,12 +1322,12 @@ contract LoanRegistryTest is PipelineTestSetUp {
         vm.startPrank(loanRegistryManager);
 
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidMaturityDate.selector);
-        loanRegistry.rollover(loanId, RATE, 0);
+        loanRegistry.rollover(loanId, RATE, 0, FACILITY);
 
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidMaturityDate.selector);
-        loanRegistry.rollover(loanId, RATE, uint64(vm.getBlockTimestamp()));
+        loanRegistry.rollover(loanId, RATE, uint64(vm.getBlockTimestamp()), FACILITY);
 
-        loanRegistry.rollover(loanId, RATE, uint64(vm.getBlockTimestamp() + 1));
+        loanRegistry.rollover(loanId, RATE, uint64(vm.getBlockTimestamp() + 1), FACILITY);
 
         vm.stopPrank();
     }
@@ -1341,12 +1341,12 @@ contract LoanRegistryTest is PipelineTestSetUp {
         vm.startPrank(loanRegistryManager);
 
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidMaturityDate.selector);
-        loanRegistry.amendEconomics(loanId, RATE, 0);
+        loanRegistry.amendEconomics(loanId, RATE, 0, FACILITY);
 
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidMaturityDate.selector);
-        loanRegistry.amendEconomics(loanId, RATE, uint64(vm.getBlockTimestamp()));
+        loanRegistry.amendEconomics(loanId, RATE, uint64(vm.getBlockTimestamp()), FACILITY);
 
-        loanRegistry.amendEconomics(loanId, 2 * RATE, maturity);
+        loanRegistry.amendEconomics(loanId, 2 * RATE, maturity, FACILITY);
 
         vm.stopPrank();
 
