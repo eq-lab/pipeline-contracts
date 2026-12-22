@@ -82,6 +82,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
         assertEq(loan.nextRepaymentId, 0);
         assertEq(loan.currentMaturityTimestamp, economics.originalMaturityDate);
         assertEq(loan.currentRate, RATE);
+        assertEq(loan.currentOfftakerPrice, FACILITY);
         assertEq(uint8(loan.closureReason), uint8(ILoanRegistry.ClosureReason.None));
         assertFalse(loan.carvedOut);
         assertEq(loan.disbursed, 0);
@@ -1249,17 +1250,19 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
         uint32 newRate = 120_000;
         uint64 newMaturity = uint64(vm.getBlockTimestamp() + YEAR);
+        uint256 newPrice = 1_250_000_000;
 
         vm.expectEmit(address(loanRegistry));
-        emit LoanRegistryUpgradeable.LoanRolledOver(loanId, newRate, newMaturity);
+        emit LoanRegistryUpgradeable.LoanRolledOver(loanId, newRate, newMaturity, newPrice);
 
         vm.prank(loanRegistryManager);
-        loanRegistry.rollover(loanId, newRate, newMaturity);
+        loanRegistry.rollover(loanId, newRate, newMaturity, newPrice);
 
         ILoanRegistry.MutableLoanData memory loan = loanRegistryReader.mutableLoanData(loanId);
         assertEq(uint8(loan.status), uint8(ILoanRegistry.LoanStatus.WatchList));
         assertEq(loan.currentMaturityTimestamp, newMaturity);
         assertEq(loan.currentRate, newRate);
+        assertEq(loan.currentOfftakerPrice, newPrice);
         assertEq(loan.nextEconomicsEpochsId, 2);
 
         uint256 firstEpochInterest = _interest(YEAR + 1, RATE, SENIOR_TRANCHE);
@@ -1276,7 +1279,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
     function test_rolloverReverts() public {
         vm.prank(loanRegistryManager);
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryNonExistentLoanId.selector);
-        loanRegistry.rollover(0, RATE, 0);
+        loanRegistry.rollover(0, RATE, 0, FACILITY);
 
         uint256 loanId = _drawLoan();
         uint64 newMaturity = uint64(vm.getBlockTimestamp() + 2 * YEAR);
@@ -1287,15 +1290,20 @@ contract LoanRegistryTest is PipelineTestSetUp {
                 LoanRegistryUpgradeable.LoanRegistryWrongCurrentStatus.selector, ILoanRegistry.LoanStatus.Approved
             )
         );
-        loanRegistry.rollover(loanId, RATE, newMaturity);
+        loanRegistry.rollover(loanId, RATE, newMaturity, FACILITY);
 
         _disburse(loanId, SENIOR_TRANCHE);
 
         vm.prank(loanRegistryManager);
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryNotMatured.selector);
-        loanRegistry.rollover(loanId, RATE, newMaturity);
+        loanRegistry.rollover(loanId, RATE, newMaturity, FACILITY);
 
         skip(YEAR);
+
+        vm.prank(loanRegistryManager);
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidOfftakerPrice.selector);
+        loanRegistry.rollover(loanId, RATE, newMaturity, FACILITY - 1);
+
         _setDefault(loanId);
 
         vm.prank(loanRegistryManager);
@@ -1304,7 +1312,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
                 LoanRegistryUpgradeable.LoanRegistryWrongCurrentStatus.selector, ILoanRegistry.LoanStatus.Default
             )
         );
-        loanRegistry.rollover(loanId, RATE, newMaturity);
+        loanRegistry.rollover(loanId, RATE, newMaturity, FACILITY);
     }
 
     function test_rolloverNeedsAFutureMaturity() public {
@@ -1353,10 +1361,10 @@ contract LoanRegistryTest is PipelineTestSetUp {
         uint64 newMaturity = uint64(vm.getBlockTimestamp() + 2 * YEAR);
 
         vm.expectEmit(address(loanRegistry));
-        emit LoanRegistryUpgradeable.EconomicsAmended(loanId, newRate, newMaturity);
+        emit LoanRegistryUpgradeable.EconomicsAmended(loanId, newRate, newMaturity, FACILITY);
 
         vm.prank(loanRegistryManager);
-        loanRegistry.amendEconomics(loanId, newRate, newMaturity);
+        loanRegistry.amendEconomics(loanId, newRate, newMaturity, FACILITY);
 
         ILoanRegistry.MutableLoanData memory loan = loanRegistryReader.mutableLoanData(loanId);
         assertEq(loan.nextEconomicsEpochsId, 0);
@@ -1382,7 +1390,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
         uint64 newMaturity = uint64(vm.getBlockTimestamp() + YEAR);
 
         vm.prank(loanRegistryManager);
-        loanRegistry.amendEconomics(loanId, newRate, newMaturity);
+        loanRegistry.amendEconomics(loanId, newRate, newMaturity, FACILITY);
 
         ILoanRegistry.MutableLoanData memory loan = loanRegistryReader.mutableLoanData(loanId);
         assertEq(uint8(loan.status), uint8(ILoanRegistry.LoanStatus.Default));
@@ -1400,7 +1408,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
     function test_amendEconomicsReverts() public {
         vm.prank(loanRegistryManager);
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryNonExistentLoanId.selector);
-        loanRegistry.amendEconomics(0, RATE, 0);
+        loanRegistry.amendEconomics(0, RATE, 0, FACILITY);
 
         uint256 loanId = _drawLoan();
         vm.prank(loanRegistryManager);
@@ -1408,7 +1416,74 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
         vm.prank(loanRegistryManager);
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryAlreadyClosed.selector);
-        loanRegistry.amendEconomics(loanId, RATE, 0);
+        loanRegistry.amendEconomics(loanId, RATE, 0, FACILITY);
+    }
+
+    function test_rolloverRaisesOfftakerPrice() public {
+        uint256 loanId = _drawAndDisburse();
+        skip(YEAR);
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.rollover(loanId, 120_000, uint64(vm.getBlockTimestamp() + YEAR), 1_250_000_000);
+        skip(YEAR);
+
+        uint256 interest = _accruedInterest(loanId);
+        ILoanRegistry.RepaymentData memory repayment = _principal(SENIOR_TRANCHE);
+        repayment.seniorInterest = interest;
+        repayment.offtakerReceived = SENIOR_TRANCHE + interest;
+        assertGt(repayment.offtakerReceived, FACILITY);
+        _recordPayment(loanId, repayment);
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.closeLoan(loanId, ILoanRegistry.ClosureReason.ScheduledMaturity);
+        assertEq(uint8(loanRegistry.status(loanId)), uint8(ILoanRegistry.LoanStatus.Closed));
+    }
+
+    function test_amendEconomicsRaisesOfftakerPrice() public {
+        uint256 loanId = _drawAndDisburse();
+        skip(YEAR);
+
+        uint32 newRate = 120_000;
+        uint64 newMaturity = uint64(vm.getBlockTimestamp() + YEAR);
+        vm.prank(loanRegistryManager);
+        loanRegistry.rollover(loanId, newRate, newMaturity, FACILITY);
+        skip(YEAR);
+
+        uint256 interest = _accruedInterest(loanId);
+        uint256 owed = SENIOR_TRANCHE + interest;
+        ILoanRegistry.RepaymentData memory repayment = _principal(SENIOR_TRANCHE);
+        repayment.seniorInterest = interest;
+        repayment.offtakerReceived = owed;
+
+        vm.prank(address(minter));
+        vm.expectRevert(
+            abi.encodeWithSelector(LoanRegistryUpgradeable.LoanRegistryOfftakerExceedsPrice.selector, owed, FACILITY)
+        );
+        loanRegistry.recordPayment(loanId, repayment);
+
+        uint256 newPrice = 1_250_000_000;
+        vm.expectEmit(address(loanRegistry));
+        emit LoanRegistryUpgradeable.EconomicsAmended(loanId, newRate, newMaturity, newPrice);
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.amendEconomics(loanId, newRate, newMaturity, newPrice);
+        _recordPayment(loanId, repayment);
+
+        vm.prank(address(minter));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                LoanRegistryUpgradeable.LoanRegistryOfftakerExceedsPrice.selector, newPrice + 1, newPrice
+            )
+        );
+        loanRegistry.recordPayment(loanId, _equity(newPrice - owed + 1));
+
+        vm.prank(loanRegistryManager);
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidOfftakerPrice.selector);
+        loanRegistry.amendEconomics(loanId, newRate, newMaturity, owed - 1);
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.amendEconomics(loanId, newRate, newMaturity, owed);
+        assertEq(loanRegistryReader.mutableLoanData(loanId).currentOfftakerPrice, owed);
     }
 
     function test_setters() public {
@@ -1511,10 +1586,10 @@ contract LoanRegistryTest is PipelineTestSetUp {
         loanRegistry.updateMutable(loanId, ILoanRegistry.LoanStatus.Performing, "");
 
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-        loanRegistry.rollover(loanId, 0, 0);
+        loanRegistry.rollover(loanId, 0, 0, 0);
 
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-        loanRegistry.amendEconomics(loanId, 0, 0);
+        loanRegistry.amendEconomics(loanId, 0, 0, 0);
 
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         loanRegistry.setDefault(loanId);
@@ -1626,7 +1701,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
         uint256 loanId = _drawLoan();
         vm.prank(loanRegistryManager);
-        loanRegistry.amendEconomics(loanId, rate, uint64(vm.getBlockTimestamp() + YEAR));
+        loanRegistry.amendEconomics(loanId, rate, uint64(vm.getBlockTimestamp() + YEAR), FACILITY);
 
         _disburse(loanId, firstDraw);
         skip(elapsed);
@@ -1702,7 +1777,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
     function _amendRate(uint256 loanId, uint32 rate) private {
         vm.prank(loanRegistryManager);
-        loanRegistry.amendEconomics(loanId, rate, uint64(vm.getBlockTimestamp() + 2 * YEAR));
+        loanRegistry.amendEconomics(loanId, rate, uint64(vm.getBlockTimestamp() + 2 * YEAR), FACILITY);
     }
 
     function _restored(uint256 principal, uint256 rateSeconds) private pure returns (uint256) {

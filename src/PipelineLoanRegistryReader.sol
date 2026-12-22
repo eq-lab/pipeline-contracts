@@ -45,7 +45,8 @@ contract PipelineLoanRegistryReader {
         loan.repaid = _read(slot.offset(4));
         loan.writtenDown = _read(slot.offset(5));
         loan.interestAdjustment = int256(_read(slot.offset(6)));
-        loan.metadataURI = _string(slot.offset(7));
+        loan.currentOfftakerPrice = _read(slot.offset(7));
+        loan.metadataURI = _string(slot.offset(8));
     }
 
     function economicsEpoch(uint256 loanId, uint256 epochId)

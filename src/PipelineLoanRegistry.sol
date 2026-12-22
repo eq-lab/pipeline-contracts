@@ -61,12 +61,18 @@ contract PipelineLoanRegistry is UUPSUpgradeable, AccessManagedUpgradeable, Loan
         return _unrecordPayment(loanId, repaymentId, toPocket);
     }
 
-    function rollover(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp) external restricted {
-        _rollover(loanId, newRate, newMaturityTimestamp);
+    function rollover(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp, uint256 newOfftakerPrice)
+        external
+        restricted
+    {
+        _rollover(loanId, newRate, newMaturityTimestamp, newOfftakerPrice);
     }
 
-    function amendEconomics(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp) external restricted {
-        _amendEconomics(loanId, newRate, newMaturityTimestamp);
+    function amendEconomics(uint256 loanId, uint32 newRate, uint64 newMaturityTimestamp, uint256 newOfftakerPrice)
+        external
+        restricted
+    {
+        _amendEconomics(loanId, newRate, newMaturityTimestamp, newOfftakerPrice);
     }
 
     function setDefault(uint256 loanId) external restricted {
