@@ -359,6 +359,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
 
         _requireStatusRange(loan.status, LoanStatus.Performing, LoanStatus.WatchList);
         if (loan.currentMaturityTimestamp > block.timestamp) revert LoanRegistryNotMatured();
+        if (newMaturityTimestamp <= block.timestamp) revert LoanRegistryInvalidMaturityDate();
 
         _setTerms($, loanId, newRate, newMaturityTimestamp);
 
@@ -370,6 +371,9 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         MutableLoanData storage loan = _existingLoan($, loanId);
 
         if (loan.status == LoanStatus.Closed) revert LoanRegistryAlreadyClosed();
+        if (newMaturityTimestamp != loan.currentMaturityTimestamp && newMaturityTimestamp <= block.timestamp) {
+            revert LoanRegistryInvalidMaturityDate();
+        }
 
         _setTerms($, loanId, newRate, newMaturityTimestamp);
 
