@@ -328,7 +328,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         (repaymentId, toPocket) = $.loanRegistry.recordPayment(loanId, repaymentData);
 
         uint256 released;
-        if (toPocket) released = $.pocket.release(loanId, repaymentData.seniorPrincipalRepaid, 0);
+        if (toPocket) released = _releaseToPocket($, loanId, repaymentData.seniorPrincipalRepaid, 0);
 
         uint64 feeUnlocksAt;
         if (fees != 0) {
@@ -452,12 +452,13 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
     }
 
     function mintYield(uint256 amount) external restricted whenNotPaused {
-        if (amount == 0) revert MinterInvalidAmount();
+        _bookYield(_collectYield(amount), amount);
+    }
 
-        MinterStorage storage $ = _getMinterStorage();
-        _applyRateLimits(amount);
-        $.usdc.safeTransferFrom($.yieldSource, $.yieldDestination, amount);
-        _bookYield($, amount);
+    function mintPocketInterest(uint256 loanId, uint256 amount) external restricted whenNotPaused {
+        MinterStorage storage $ = _collectYield(amount);
+        _mintPlUsd($, address($.pocket), amount);
+        _releaseToPocket($, loanId, 0, amount);
     }
 
     function recordExpense(uint256 delta, uint64 valueDate, bytes32 refHash) external restricted {
@@ -577,6 +578,13 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         $.plUsd.burn(amount);
     }
 
+    function _releaseToPocket(MinterStorage storage $, uint256 loanId, uint256 principal, uint256 interest)
+        private
+        returns (uint256)
+    {
+        return $.pocket.release(loanId, principal, interest);
+    }
+
     function _subBankCash(MinterStorage storage $, uint256 amount) private {
         uint256 _bankCash = $.bankCash;
         if (amount > _bankCash) revert MinterInsufficientBankCash(amount, _bankCash);
@@ -659,6 +667,14 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
             emit YieldReleased(amount);
         }
         return amount;
+    }
+
+    function _collectYield(uint256 amount) private returns (MinterStorage storage $) {
+        if (amount == 0) revert MinterInvalidAmount();
+
+        $ = _getMinterStorage();
+        _applyRateLimits(amount);
+        $.usdc.safeTransferFrom($.yieldSource, $.yieldDestination, amount);
     }
 
     function _bookYield(MinterStorage storage $, uint256 amount) private {

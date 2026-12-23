@@ -561,10 +561,11 @@ contract PipelineTestSetUp is Test {
     function _setUpMinterOperators() private {
         uint64 roleId = uint64(bytes8(keccak256("MINT_CALLER")));
 
-        bytes4[] memory selectors = new bytes4[](3);
+        bytes4[] memory selectors = new bytes4[](4);
         selectors[0] = MinterUpgradeable.recordWireIn.selector;
         selectors[1] = MinterUpgradeable.repay.selector;
         selectors[2] = MinterUpgradeable.mintYield.selector;
+        selectors[3] = MinterUpgradeable.mintPocketInterest.selector;
 
         vm.startPrank(admin);
         authority.grantRole(roleId, mintCaller, 0);
