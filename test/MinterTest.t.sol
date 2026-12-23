@@ -778,7 +778,7 @@ contract MinterTest is PipelineTestSetUp {
         skip(FEE_DELAY);
         assertEq(minter.releaseYield(), 0);
         vm.prank(alice);
-        assertEq(pocket.claim(loanId), 520 * UNIT);
+        assertEq(pocket.claim(loanId, address(0)), 520 * UNIT);
         _assertAbout(_worth(bob), 1_000 * UNIT);
         _assertPocketsBacked(loanId);
         _assertBacked();
