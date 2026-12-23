@@ -347,6 +347,8 @@ contract PipelineAccessTest is PipelineTestSetUp {
         minter.repay(0, repayment, 0, bytes32(0), 0);
         vm.expectRevert(unauthorized);
         minter.mintYield(0);
+        vm.expectRevert(unauthorized);
+        minter.mintPocketInterest(0, 0);
         vm.stopPrank();
     }
 
