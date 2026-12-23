@@ -19,6 +19,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
     uint256 private constant ONE = 1_000_000;
     uint256 private constant YEAR = 31557600;
     uint256 private constant BPS_ONE = 10_000;
+    uint256 private constant REVERSAL_WINDOW = 14 days;
 
     struct RecordedRepayment {
         uint256 offtakerReceived;
@@ -87,6 +88,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
     error LoanRegistryCounterpartOverreported(uint256 requested, uint256 reported);
     error LoanRegistryZeroAddress();
     error LoanRegistrySameValue();
+    error LoanRegistryReversalWindowOpen();
 
     /// @custom:storage-location erc7201:pipeline.storage.LoanRegistry
     struct LoanRegistryStorage {
@@ -104,6 +106,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         mapping(uint256 loanId => mapping(uint256 repaymentId => RecordedRepayment)) repayments;
         mapping(uint256 loanId => mapping(uint256 repaymentId => bool)) reversedRepayments;
         mapping(uint256 loanId => mapping(uint256 epochId => EconomicsEpoch)) economicsEpochs;
+        mapping(uint256 loanId => uint256) lastRepaymentAt;
     }
 
     // keccak256(abi.encode(uint256(keccak256("pipeline.storage.LoanRegistry")) - 1)) & ~bytes32(uint256(0xff))
@@ -299,6 +302,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
             ++loan.nextRepaymentId;
         }
         $.outstandingTotal -= repayment.seniorPrincipalRepaid;
+        $.lastRepaymentAt[loanId] = block.timestamp;
 
         uint256 interestFees = repayment.mgmtFee + repayment.perfFee;
         RepaymentTotals storage totals = $.repaymentTotals[loanId];
@@ -458,6 +462,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
             if (loan.disbursed != 0) revert LoanRegistryOutstandingNotZero();
         } else if (reason == ClosureReason.ScheduledMaturity || reason == ClosureReason.EarlyRepayment) {
             if (_outstanding(loan) != 0) revert LoanRegistryOutstandingNotZero();
+            if (block.timestamp < $.lastRepaymentAt[loanId] + REVERSAL_WINDOW) revert LoanRegistryReversalWindowOpen();
         } else {
             revert LoanRegistryInvalidClosureReason();
         }

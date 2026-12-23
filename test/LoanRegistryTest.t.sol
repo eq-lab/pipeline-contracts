@@ -19,6 +19,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
     uint256 constant ONE = 1_000_000;
     uint256 constant YEAR = 31557600;
     uint256 constant DAY = 1 days;
+    uint256 constant REVERSAL_WINDOW = 14 days;
 
     uint256 constant SENIOR_TRANCHE = 1_000_000_000;
     uint256 constant EQUITY_TRANCHE = 200_000_000;
@@ -1137,6 +1138,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
         assertEq(loanRegistry.outstanding(loanId), 0);
         assertEq(_accruedInterest(loanId), 4);
 
+        skip(REVERSAL_WINDOW);
         vm.expectEmit(address(loanRegistry));
         emit LoanRegistryUpgradeable.InterestSettled(loanId, 4, 0, 4);
         vm.expectEmit(address(loanRegistry));
@@ -1147,6 +1149,34 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
         assertEq(uint8(loanRegistry.status(loanId)), uint8(ILoanRegistry.LoanStatus.Closed));
         assertEq(_accruedInterest(loanId), 0);
+    }
+
+    function test_closeLoanWaitsOutTheReversalWindow() public {
+        uint256 loanId = _drawAndDisburse();
+        uint256 repaymentId = _recordPayment(loanId, _principal(SENIOR_TRANCHE));
+
+        skip(REVERSAL_WINDOW - 1);
+        vm.prank(loanRegistryManager);
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryReversalWindowOpen.selector);
+        loanRegistry.closeLoan(loanId, ILoanRegistry.ClosureReason.ScheduledMaturity);
+
+        _unrecordPayment(loanId, repaymentId);
+        assertEq(loanRegistry.outstanding(loanId), SENIOR_TRANCHE);
+
+        ILoanRegistry.RepaymentData memory repayment = _principal(SENIOR_TRANCHE);
+        repayment.seniorInterest = _accruedInterest(loanId);
+        repayment.offtakerReceived += repayment.seniorInterest;
+        _recordPayment(loanId, repayment);
+
+        skip(REVERSAL_WINDOW - 1);
+        vm.prank(loanRegistryManager);
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryReversalWindowOpen.selector);
+        loanRegistry.closeLoan(loanId, ILoanRegistry.ClosureReason.EarlyRepayment);
+
+        skip(1);
+        vm.prank(loanRegistryManager);
+        loanRegistry.closeLoan(loanId, ILoanRegistry.ClosureReason.EarlyRepayment);
+        assertEq(uint8(loanRegistry.status(loanId)), uint8(ILoanRegistry.LoanStatus.Closed));
     }
 
     function test_closeLoanReverts() public {
@@ -1173,6 +1203,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
         skip(YEAR);
         _recordPayment(loanId, _principal(SENIOR_TRANCHE));
+        skip(REVERSAL_WINDOW);
 
         vm.prank(loanRegistryManager);
         vm.expectRevert(
