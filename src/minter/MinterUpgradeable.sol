@@ -125,7 +125,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
     event CashCorrected(uint256 indexed originalId, uint256 entryId, int256 delta, bytes32 reasonHash);
     event MintCorrected(uint256 amount, bytes32 refHash);
     event LossAbsorbed(uint256 requested, uint256 pulled, uint256 covered);
-    event YieldBooked(uint256 indexed epoch, uint256 amount);
+    event YieldBooked(uint256 indexed epoch, uint256 amount, bytes32 refHash);
     event YieldReleased(uint256 amount);
     event FeeStaked(uint256 indexed loanId, uint256 repaymentId, uint256 amount, uint256 shares);
     event TreasurySet(address treasury);
@@ -447,12 +447,12 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         emit RampClosed(id, received, loss, refHash);
     }
 
-    function mintYield(uint256 amount) external restricted whenNotPaused {
-        _bookYield(_collectYield(amount), amount);
+    function mintYield(uint256 amount, bytes32 refHash) external restricted whenNotPaused {
+        _bookYield(_collectYield(amount, refHash), amount, refHash);
     }
 
-    function mintPocketInterest(uint256 loanId, uint256 amount) external restricted whenNotPaused {
-        MinterStorage storage $ = _collectYield(amount);
+    function mintPocketInterest(uint256 loanId, uint256 amount, bytes32 refHash) external restricted whenNotPaused {
+        MinterStorage storage $ = _collectYield(amount, refHash);
         _mintPlUsd($, address($.pocket), amount);
         _releaseToPocket($, loanId, 0, amount);
     }
@@ -665,21 +665,22 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         return amount;
     }
 
-    function _collectYield(uint256 amount) private returns (MinterStorage storage $) {
+    function _collectYield(uint256 amount, bytes32 refHash) private returns (MinterStorage storage $) {
         if (amount == 0) revert MinterInvalidAmount();
 
         $ = _getMinterStorage();
+        _consumeRef($, refHash);
         _applyRateLimits(amount);
         $.usdc.safeTransferFrom($.yieldSource, $.yieldDestination, amount);
     }
 
-    function _bookYield(MinterStorage storage $, uint256 amount) private {
+    function _bookYield(MinterStorage storage $, uint256 amount, bytes32 refHash) private {
         _release($);
         _mintPlUsd($, address(this), amount);
         YieldVesting.Schedule storage schedule = $.yieldSchedule;
         schedule.accruing += amount;
 
-        emit YieldBooked(schedule.epoch, amount);
+        emit YieldBooked(schedule.epoch, amount, refHash);
     }
 
     function _unbookFee(MinterStorage storage $, Repayment storage record, uint256 fees) private {
