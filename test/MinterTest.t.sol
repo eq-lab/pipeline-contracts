@@ -1406,20 +1406,49 @@ contract MinterTest is PipelineTestSetUp {
         assertEq(plUsd.balanceOf(address(minter)), minterReader.pendingYield());
     }
 
-    function test_reverseRepayIsRefusedOnceTheFeeDelayPassed() public {
+    function test_aRepaymentWithAFeeIsReversibleAfterTheFeeDelayLikeOneWithout() public {
         uint256 loanId = _loanReadyToRepay();
+        uint256 supplyBefore = plUsd.totalSupply();
+        uint256 bankBefore = minterReader.bankCash();
+        uint256 withFee = _repay(loanId, 3);
+        uint256 noFee = _recover(loanId, 44_000_000, 1_000_000, 4);
+
+        skip(FEE_DELAY);
+        vm.startPrank(minterOps);
+        minter.reverseRepay(loanId, withFee, _h(5));
+        minter.reverseRepay(loanId, noFee, _h(6));
+        vm.stopPrank();
+
+        assertEq(loanRegistry.outstanding(loanId), SENIOR_TRANCHE);
+        assertEq(minterReader.bankCash(), bankBefore);
+        assertEq(minterReader.pendingFees(), 0);
+        assertEq(plUsd.totalSupply(), supplyBefore);
+        _assertBacked();
+
+        vm.expectRevert(MinterUpgradeable.MinterNoPendingFee.selector);
+        minter.stakeFee(loanId, withFee);
+    }
+
+    function test_aLateReversalLeavesTheStakedFeeToAVaultMintCorrection() public {
+        uint256 loanId = _loanReadyToRepay();
+        uint256 bankBefore = minterReader.bankCash();
         uint256 repaymentId = _repay(loanId, 3);
 
         skip(FEE_DELAY);
-        vm.prank(minterOps);
-        vm.expectRevert(MinterUpgradeable.MinterReversalWindowClosed.selector);
-        minter.reverseRepay(loanId, repaymentId, _h(4));
-
-        minter.stakeFee(loanId, repaymentId);
+        uint256 shares = minter.stakeFee(loanId, repaymentId);
 
         vm.prank(minterOps);
-        vm.expectRevert(MinterUpgradeable.MinterReversalWindowClosed.selector);
         minter.reverseRepay(loanId, repaymentId, _h(4));
+
+        assertEq(loanRegistry.outstanding(loanId), SENIOR_TRANCHE);
+        assertEq(minterReader.bankCash(), bankBefore);
+        assertEq(sPlUsd.balanceOf(treasury), shares);
+        assertEq(plUsd.totalSupply(), _minterAssets() + 6_000_000);
+
+        vm.prank(minterOps);
+        minter.correctVaultMint(6_000_000, _h(5));
+
+        _assertBacked();
     }
 
     function test_aReversedFeeNeverReachesADefaultSnapshot() public {
