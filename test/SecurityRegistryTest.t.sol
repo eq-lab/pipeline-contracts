@@ -1807,9 +1807,34 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(securityRegistry.record(blId).flaggedBy, 0);
         assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
 
-        _inspect(warehouse, _assay(98_000_000));
+        uint256 assay = _inspect(warehouse, _assay(98_000_000));
         assertEq(securityRegistry.record(warehouse).flaggedBy, olderId);
-        assertEq(securityRegistry.record(blId).flaggedBy, 0);
+        assertEq(securityRegistry.record(blId).flaggedBy, assay);
+    }
+
+    function test_aGradeBreachOnAPendingPaperFlagsTheCountedOneToo() public {
+        uint256 loanId = _loanWithTerms();
+        (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
+
+        ISecurityRecordNft.NewInspection memory survey =
+            _certificate(ISecurityRecordNft.InspectionKind.DischargeSurvey, 10_000);
+        survey.grade = 98_000_000;
+        (uint256 surveyId, uint256[] memory flagged) = _inspectFlagging(warehouse, survey);
+        assertEq(flagged, _ids(warehouse, blId));
+        assertEq(securityRegistry.record(blId).flaggedBy, surveyId);
+        _expectHandoverRevert(blId, warehouse, SecurityRegistryUpgradeable.SecurityRegistryFlagged.selector);
+
+        _resolveFlag(blId, surveyId, ISecurityRegistry.FlagOutcome.TopUpRequired);
+        uint256 assay;
+        (assay, flagged) = _inspectFlagging(warehouse, _assay(98_000_000));
+        assertEq(flagged, _ids(blId));
+        assertEq(securityRegistry.record(blId).flaggedBy, assay);
+        assertEq(securityRegistry.record(warehouse).flaggedBy, surveyId);
+        _expectHandoverRevert(blId, warehouse, SecurityRegistryUpgradeable.SecurityRegistryFlagged.selector);
+
+        (, flagged) = _inspectFlagging(warehouse, _assay(97_000_000));
+        assertEq(flagged.length, 0);
+        assertEq(securityRegistry.record(blId).flaggedBy, assay);
     }
 
     function test_aLaterBreachOnAnotherPaperTakesTheFlagOver() public {
