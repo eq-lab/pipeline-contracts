@@ -461,6 +461,39 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(securityRegistryReader.collateralValue(loanId), 0);
     }
 
+    function test_handoverKeepsANewerMarkOnTheIncomingRecord() public {
+        uint256 loanId = _loanWithTerms();
+        (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
+        skip(DAY);
+        _revalue(warehouse, 7_000);
+        ISecurityRegistry.Mark memory newer = securityRegistry.record(warehouse).mark;
+
+        _handover(blId, warehouse);
+
+        ISecurityRegistry.Record memory to = securityRegistry.record(warehouse);
+        assertTrue(to.hasMark);
+        assertEq(abi.encode(to.mark), abi.encode(newer));
+        assertEq(securityRegistryReader.collateralValue(loanId), 7_000_000 * UNIT);
+        assertEq(_marginCallAt(loanId), vm.getBlockTimestamp());
+    }
+
+    function test_handoverKeepsTheIncomingMarkWhenTheOutgoingHasNone() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 blId = _active(loanId, _bl(10_000));
+        uint256 lotId = securityRegistry.record(blId).lotId;
+        uint256 warehouse = _register(loanId, lotId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 10_000));
+        _revalue(warehouse, 10_000);
+        assertEq(_marginCallAt(loanId), START);
+
+        _handover(blId, warehouse);
+
+        ISecurityRegistry.Record memory to = securityRegistry.record(warehouse);
+        assertTrue(to.hasMark);
+        assertEq(to.mark.valuePerUnit, 10_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
+        assertEq(_marginCallAt(loanId), 0);
+    }
+
     function test_handoverRejections() public {
         uint256 loanId = _loanWithTerms();
         uint256 blId = _active(loanId, _bl(10_000));
