@@ -154,7 +154,6 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
     error MinterCoveredMoreThanRequested(uint256 requested, uint256 covered);
     error MinterNoPendingFee();
     error MinterFeeLocked();
-    error MinterReversalWindowClosed();
 
     /// @custom:storage-location erc7201:pipeline.storage.Minter
     struct MinterStorage {
@@ -355,10 +354,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         _consumeRef($, refHash);
         _subBankCash($, cash);
 
-        if (fees != 0) {
-            if (block.timestamp >= record.feeUnlocksAt) revert MinterReversalWindowClosed();
-            _unbookFee($, record, fees);
-        }
+        if (record.feeUnlocksAt != 0) _unbookFee($, record, fees);
 
         if (toPocket) $.pocket.unrelease(loanId, principal, 0);
 
