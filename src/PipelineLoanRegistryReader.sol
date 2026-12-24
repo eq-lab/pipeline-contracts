@@ -18,6 +18,7 @@ contract PipelineLoanRegistryReader {
     uint256 private constant POCKET = 6;
     uint256 private constant MUTABLE_LOAN_DATA = 8;
     uint256 private constant ECONOMICS_EPOCHS = 12;
+    uint256 private constant DEAL_TOKEN_FACTORY = 15;
 
     LoanRegistryUpgradeable public immutable loanRegistry;
     bytes32 private immutable _loanRegistryStorage;
@@ -92,6 +93,10 @@ contract PipelineLoanRegistryReader {
 
     function maxResidual() external view returns (uint256) {
         return _read(_field(MAX_RESIDUAL));
+    }
+
+    function dealTokenFactory() external view returns (address) {
+        return _address(DEAL_TOKEN_FACTORY);
     }
 
     function _existingLoan(uint256 loanId) private view returns (bytes32) {

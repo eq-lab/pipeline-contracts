@@ -24,6 +24,7 @@ contract Configure is Script, Deployments {
         (address withdrawalQueue,) = readUpgradeable("PipelineWithdrawalQueue");
         (address securityRegistry,) = readUpgradeable("PipelineSecurityRegistry");
         (address securityRecordNftProxy,) = readUpgradeable("PipelineSecurityRecordNft");
+        (address dealTokenFactory,) = readUpgradeable("PipelineDealTokenFactory");
 
         PipelineLoanRegistry loanRegistry = PipelineLoanRegistry(loanRegistryProxy);
         PipelineLoanRegistryReader loanRegistryReader =
@@ -43,6 +44,9 @@ contract Configure is Script, Deployments {
         if (loanRegistryReader.capitalWallet() != capitalWallet) loanRegistry.setCapitalWallet(capitalWallet);
         if (loanRegistryReader.maxFeeBps() != maxFeeBps) loanRegistry.setMaxFeeBps(maxFeeBps);
         if (loanRegistryReader.maxResidual() != maxResidual) loanRegistry.setMaxResidual(maxResidual);
+        if (loanRegistryReader.dealTokenFactory() != dealTokenFactory) {
+            loanRegistry.setDealTokenFactory(dealTokenFactory);
+        }
         if (stakedPipelineUSD.pocket() != pocket) stakedPipelineUSD.setPocket(pocket);
         if (stakedPipelineUSD.minter() != minter) stakedPipelineUSD.setMinter(minter);
         if (PipelinePocket(pocket).loanRegistry() != loanRegistryProxy) {

@@ -6,6 +6,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IERC721Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 
+import {DealToken} from "../src/dealTokenFactory/DealToken.sol";
 import {ILoanRegistry} from "../src/interfaces/ILoanRegistry.sol";
 import {IPocket} from "../src/interfaces/IPocket.sol";
 import {IStakedPipelineUSD} from "../src/interfaces/IStakedPipelineUSD.sol";
@@ -50,6 +51,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
         assertEq(loanRegistryReader.maxResidual(), maxResidual);
         assertEq(loanRegistryReader.outstandingTotal(), 0);
         assertEq(loanRegistryReader.unabsorbedTotal(), 0);
+        assertEq(loanRegistryReader.dealTokenFactory(), address(dealTokenFactory));
     }
 
     function test_drawLoan() public {
@@ -996,6 +998,26 @@ contract LoanRegistryTest is PipelineTestSetUp {
         assertEq(plUsd.totalSupply(), SENIOR_TRANCHE - 3_000_000);
     }
 
+    function test_writeDownSyncsTheDealTokens() public {
+        uint256 loanId = _drawAndDisburse();
+        DealToken debt = DealToken(dealTokenFactory.deal(loanId).debt);
+        dealTokenFactory.syncDebt(loanId);
+        _setDefault(loanId);
+
+        vm.startPrank(loanRegistryManager);
+
+        loanRegistry.writeDown(loanId, 3_000_000);
+        assertEq(debt.balanceOf(capitalWallet), SENIOR_TRANCHE - 3_000_000);
+        assertEq(debt.totalSupply(), SENIOR_TRANCHE - 3_000_000);
+
+        loanRegistry.writeDown(loanId, SENIOR_TRANCHE - 3_000_000);
+        loanRegistry.closeDefaulted(loanId, ILoanRegistry.ClosureReason.Default);
+
+        vm.stopPrank();
+
+        assertEq(debt.totalSupply(), 0);
+    }
+
     function test_writeDownTracksUnabsorbed() public {
         _stake(2_000_000);
         uint256 loanId = _drawAndDisburse();
@@ -1560,6 +1582,11 @@ contract LoanRegistryTest is PipelineTestSetUp {
         loanRegistry.setMaxResidual(0);
         assertEq(loanRegistryReader.maxResidual(), 0);
 
+        vm.expectEmit(address(loanRegistry));
+        emit LoanRegistryUpgradeable.DealTokenFactorySet(newAddress);
+        loanRegistry.setDealTokenFactory(newAddress);
+        assertEq(loanRegistryReader.dealTokenFactory(), newAddress);
+
         vm.stopPrank();
 
         assertEq(loanRegistry.ownerOf(_drawLoan()), newAddress);
@@ -1580,6 +1607,11 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistrySameValue.selector);
         loanRegistry.setMaxResidual(maxResidual);
+
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryZeroAddress.selector);
+        loanRegistry.setDealTokenFactory(address(0));
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistrySameValue.selector);
+        loanRegistry.setDealTokenFactory(address(dealTokenFactory));
 
         vm.stopPrank();
     }
@@ -1796,8 +1828,10 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
     function _drawLoan() private returns (uint256 loanId) {
         ILoanRegistry.ImmutableLoanData memory economics = _economics();
-        vm.prank(loanRegistryManager);
-        return loanRegistry.drawLoan(METADATA_URI, economics);
+        vm.startPrank(loanRegistryManager);
+        loanId = loanRegistry.drawLoan(METADATA_URI, economics);
+        dealTokenFactory.registerDeal(loanId);
+        vm.stopPrank();
     }
 
     function _drawAndDisburse() private returns (uint256 loanId) {

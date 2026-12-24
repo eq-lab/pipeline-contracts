@@ -268,6 +268,9 @@ contract PipelineTestSetUp is Test {
             abi.encodeCall(PipelineDealTokenFactory.initialize, (address(authority), address(loanRegistry)));
         dealTokenFactory = PipelineDealTokenFactory(address(new ERC1967Proxy(address(implementation), data)));
 
+        vm.prank(admin);
+        loanRegistry.setDealTokenFactory(address(dealTokenFactory));
+
         bytes4[] memory selectors = new bytes4[](1);
         selectors[0] = DealTokenFactoryUpgradeable.registerDeal.selector;
 
