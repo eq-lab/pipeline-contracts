@@ -111,6 +111,10 @@ contract PipelineLoanRegistry is UUPSUpgradeable, AccessManagedUpgradeable, Loan
         _setMaxResidual(newMaxResidual);
     }
 
+    function setDealTokenFactory(address newDealTokenFactory) external restricted {
+        _setDealTokenFactory(newDealTokenFactory);
+    }
+
     function pause() external restricted {
         _pause();
     }

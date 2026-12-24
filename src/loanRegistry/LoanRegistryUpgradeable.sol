@@ -4,10 +4,12 @@ pragma solidity ^0.8.34;
 import {
     ERC721PausableUpgradeable
 } from "@openzeppelin/contracts-upgradeable/token/ERC721/extensions/ERC721PausableUpgradeable.sol";
+import {Address} from "@openzeppelin/contracts/utils/Address.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {StorageSlot} from "@openzeppelin/contracts/utils/StorageSlot.sol";
 
+import {IDealTokenFactory} from "../interfaces/IDealTokenFactory.sol";
 import {ILoanRegistry} from "../interfaces/ILoanRegistry.sol";
 import {IStakedPipelineUSD} from "../interfaces/IStakedPipelineUSD.sol";
 import {IPocket} from "../interfaces/IPocket.sol";
@@ -59,6 +61,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
     event CapitalWalletSet(address capitalWallet);
     event MaxFeeBpsSet(uint32 maxFeeBps);
     event MaxResidualSet(uint256 maxResidual);
+    event DealTokenFactorySet(address dealTokenFactory);
 
     error LoanRegistryNonExistentLoanId();
     error LoanRegistryAlreadyClosed();
@@ -108,6 +111,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         mapping(uint256 loanId => mapping(uint256 epochId => EconomicsEpoch)) economicsEpochs;
         mapping(uint256 loanId => uint256) lastRepaymentAt;
         mapping(uint256 loanId => mapping(uint256 disbursementId => uint256)) disbursementMarks;
+        IDealTokenFactory dealTokenFactory;
     }
 
     // keccak256(abi.encode(uint256(keccak256("pipeline.storage.LoanRegistry")) - 1)) & ~bytes32(uint256(0xff))
@@ -436,6 +440,8 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         uint256 unabsorbed = amount - burned - covered;
         $.unabsorbedTotal += unabsorbed;
 
+        $.dealTokenFactory.syncDebt(loanId);
+
         emit LoanWrittenDown(loanId, amount, loanOutstanding - amount, burned, covered, unabsorbed);
     }
 
@@ -520,6 +526,16 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         $.maxResidual = newMaxResidual;
 
         emit MaxResidualSet(newMaxResidual);
+    }
+
+    function _setDealTokenFactory(address newDealTokenFactory) internal {
+        if (newDealTokenFactory == address(0)) revert LoanRegistryZeroAddress();
+
+        LoanRegistryStorage storage $ = _getLoanRegistryStorage();
+        if (address($.dealTokenFactory) == newDealTokenFactory) revert LoanRegistrySameValue();
+        $.dealTokenFactory = IDealTokenFactory(newDealTokenFactory);
+
+        emit DealTokenFactorySet(newDealTokenFactory);
     }
 
     function _close(LoanRegistryStorage storage $, uint256 loanId, ClosureReason reason, uint256 waived) private {
