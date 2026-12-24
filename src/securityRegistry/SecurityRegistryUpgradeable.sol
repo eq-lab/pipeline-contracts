@@ -188,8 +188,8 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
         if (!_counts(from.protection) || !_counts(to.protection)) revert SecurityRegistryNotCounting();
         if (from.flaggedBy != 0) revert SecurityRegistryFlagged();
 
-        if (to.unit == from.unit && to.commodityHash == from.commodityHash) {
-            to.hasMark = from.hasMark;
+        if (to.unit == from.unit && to.commodityHash == from.commodityHash && from.mark.at > to.mark.at) {
+            to.hasMark = true;
             to.mark = from.mark;
         }
         _activate($, to, evidenceHash);
