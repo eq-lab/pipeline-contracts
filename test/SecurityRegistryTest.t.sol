@@ -1555,14 +1555,14 @@ contract SecurityRegistryTest is PipelineTestSetUp {
             _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_000);
         older.inspectedAt = START;
 
-        _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_500));
+        uint256 newer = _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_500));
         uint256 olderId = _inspect(recordId, older);
         assertEq(securityRegistryReader.collateralValue(loanId), 9_500_000 * UNIT);
 
         ISecurityRecordNft.Inspection memory inspection = securityRecordNft.inspection(olderId);
         assertEq(inspection.varianceReferenceBps, -1_000);
-        assertEq(inspection.variancePreviousBps, -526);
-        assertEq(securityRegistry.record(recordId).flaggedBy, olderId);
+        assertEq(inspection.variancePreviousBps, 0);
+        assertEq(securityRegistry.record(recordId).flaggedBy, newer);
     }
 
     function test_aLotsLatestInspectionCountsForItsGoodsRecordsOnly() public {
@@ -1729,8 +1729,8 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(securityRegistry.record(blId).flaggedBy, 0);
         assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
 
-        uint256 assay = _inspect(warehouse, _assay(98_000_000));
-        assertEq(securityRegistry.record(warehouse).flaggedBy, assay);
+        _inspect(warehouse, _assay(98_000_000));
+        assertEq(securityRegistry.record(warehouse).flaggedBy, olderId);
         assertEq(securityRegistry.record(blId).flaggedBy, 0);
     }
 
@@ -1931,21 +1931,36 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _resolveFlag(recordId, later, ISecurityRegistry.FlagOutcome.Escalated);
     }
 
-    function test_aDecisionOnACountFailsOnceAnAssayTakesTheFlagOver() public {
+    function test_aBackdatedCountOrAnAssayLeavesAnUnresolvedFlagInPlace() public {
         uint256 loanId = _loanWithTerms();
-        (uint256 recordId, uint256 count) = _flaggedRecord(loanId, 9_200);
-        uint256 assay = _inspect(recordId, _assay(98_000_000));
-        assertEq(securityRegistry.record(recordId).flaggedBy, assay);
+        (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
+        skip(DAY);
+        uint256 shortfall = _inspect(blId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 9_000));
+
+        ISecurityRecordNft.NewInspection memory older =
+            _certificate(ISecurityRecordNft.InspectionKind.StockCount, 8_000);
+        older.inspectedAt = START;
+        uint256 backdated = _inspect(blId, older);
+        assertEq(securityRecordNft.inspection(backdated).variancePreviousBps, 0);
+        assertEq(securityRegistry.record(blId).flaggedBy, shortfall);
+
+        (uint256 assay, uint256[] memory flagged) = _inspectFlagging(blId, _assay(98_000_000));
+        assertEq(flagged.length, 0);
+        assertEq(securityRegistry.record(blId).flaggedBy, shortfall);
 
         _expectResolveFlagRevert(
-            recordId,
-            count,
+            blId,
+            assay,
             ISecurityRegistry.FlagOutcome.Accepted,
             SecurityRegistryUpgradeable.SecurityRegistryFlagChanged.selector
         );
-        ISecurityRegistry.Record memory recordData = securityRegistry.record(recordId);
+        _expectHandoverRevert(blId, warehouse, SecurityRegistryUpgradeable.SecurityRegistryFlagged.selector);
+
+        _resolveFlag(blId, shortfall, ISecurityRegistry.FlagOutcome.Accepted);
+        ISecurityRegistry.Record memory recordData = securityRegistry.record(blId);
+        assertEq(recordData.flaggedBy, 0);
+        assertEq(recordData.referenceQuantity, 900 * UNIT);
         assertEq(recordData.referenceGrade, 99_990_000);
-        assertEq(recordData.flaggedBy, assay);
     }
 
     function test_aDecisionFailsOnceACountOfAnotherPaperTakesTheFlagOver() public {

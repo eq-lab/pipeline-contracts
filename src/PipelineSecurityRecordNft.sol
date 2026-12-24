@@ -239,9 +239,10 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
         int32 variancePreviousBps;
         bool becameLatest;
         if (inspectionData.kind != InspectionKind.SamplingAssay) {
-            bool hasLatest = latest.inspectionId != 0;
-            if (hasLatest) variancePreviousBps = _varianceBps(quantity, latest.quantity);
-            becameLatest = !hasLatest || inspectedAt >= latest.inspectedAt;
+            becameLatest = latest.inspectionId == 0 || inspectedAt >= latest.inspectedAt;
+            if (becameLatest && latest.inspectionId != 0) {
+                variancePreviousBps = _varianceBps(quantity, latest.quantity);
+            }
         }
 
         inspectionData.varianceReferenceBps = varianceReferenceBps;
@@ -263,14 +264,13 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
             outOfTolerance
         );
 
-        if (outOfTolerance) emit RecordFlagged(context.loanId, recordId, inspectionId);
+        bool flagged = outOfTolerance && (becameLatest || _flaggedBy(recordId) == 0);
+        if (flagged) emit RecordFlagged(context.loanId, recordId, inspectionId);
         uint256 countedRecordId;
         if (becameLatest) countedRecordId = _flagCountedRecord(inspectionData, context);
 
         $.securityRegistry
-            .applyInspection(
-                recordId, inspectionId, inspectedAt, quantity, becameLatest, outOfTolerance, countedRecordId
-            );
+            .applyInspection(recordId, inspectionId, inspectedAt, quantity, becameLatest, flagged, countedRecordId);
     }
 
     function _flagCountedRecord(Inspection storage inspectionData, ISecurityRegistry.InspectionContext memory context)
@@ -288,6 +288,10 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
 
         emit RecordFlagged(context.loanId, countedRecordId, inspectionData.inspectionId);
         return countedRecordId;
+    }
+
+    function _flaggedBy(uint256 recordId) private view returns (uint256) {
+        return _getSecurityRecordNftStorage().securityRegistry.record(recordId).flaggedBy;
     }
 
     function _requireExistingRecord(uint256 recordId) private view {
