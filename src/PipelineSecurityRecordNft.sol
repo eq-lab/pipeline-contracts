@@ -267,24 +267,28 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
         bool flagged = outOfTolerance && (becameLatest || _flaggedBy(recordId) == 0);
         if (flagged) emit RecordFlagged(context.loanId, recordId, inspectionId);
         uint256 countedRecordId;
-        if (becameLatest) countedRecordId = _flagCountedRecord(inspectionData, context);
+        if (becameLatest || inspectionData.kind == InspectionKind.SamplingAssay) {
+            countedRecordId = _flagCountedRecord(inspectionData, context, becameLatest);
+        }
 
         $.securityRegistry
             .applyInspection(recordId, inspectionId, inspectedAt, quantity, becameLatest, flagged, countedRecordId);
     }
 
-    function _flagCountedRecord(Inspection storage inspectionData, ISecurityRegistry.InspectionContext memory context)
-        private
-        returns (uint256)
-    {
+    function _flagCountedRecord(
+        Inspection storage inspectionData,
+        ISecurityRegistry.InspectionContext memory context,
+        bool becameLatest
+    ) private returns (uint256) {
         uint256 countedRecordId = context.countedRecordId;
         if (countedRecordId == 0 || countedRecordId == inspectionData.recordId) return 0;
 
         ISecurityRegistry.InspectionContext memory counted = _context(countedRecordId);
         if (!counted.goods) return 0;
 
-        (int32 referenceBps,) = _referenceVariances(inspectionData, counted);
-        if (!_isOutOfTolerance(context, referenceBps, inspectionData.variancePreviousBps, 0)) return 0;
+        (int32 referenceBps, int32 gradeBps) = _referenceVariances(inspectionData, counted);
+        if (!_isOutOfTolerance(context, referenceBps, inspectionData.variancePreviousBps, gradeBps)) return 0;
+        if (!becameLatest && _flaggedBy(countedRecordId) != 0) return 0;
 
         emit RecordFlagged(context.loanId, countedRecordId, inspectionData.inspectionId);
         return countedRecordId;
