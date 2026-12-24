@@ -73,7 +73,7 @@ contract DealTokenFactoryTest is PipelineTestSetUp {
         DealToken debt = DealToken(_registerDeal(loanId).debt);
 
         vm.prank(address(minter));
-        loanRegistry.disburse(loanId, 500 * UNIT);
+        loanRegistry.disburse(loanId, 500 * UNIT, 0);
 
         vm.expectEmit(address(dealTokenFactory));
         emit DealTokenFactoryUpgradeable.DebtSynced(loanId, 500 * UNIT, 0, 500 * UNIT, 0);
@@ -126,7 +126,7 @@ contract DealTokenFactoryTest is PipelineTestSetUp {
         DealToken debt = DealToken(_registerDeal(loanId).debt);
 
         vm.prank(address(minter));
-        loanRegistry.disburse(loanId, 500 * UNIT);
+        loanRegistry.disburse(loanId, 500 * UNIT, 0);
         dealTokenFactory.syncDebt(loanId);
 
         address other = makeAddr("other");

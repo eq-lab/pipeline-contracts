@@ -37,12 +37,12 @@ contract PipelineLoanRegistry is UUPSUpgradeable, AccessManagedUpgradeable, Loan
         _updateMutable(loanId, newStatus, metadataURI);
     }
 
-    function disburse(uint256 loanId, uint256 amount) external restricted {
-        _disburse(loanId, amount);
+    function disburse(uint256 loanId, uint256 amount, uint256 disbursementId) external restricted {
+        _disburse(loanId, amount, disbursementId);
     }
 
-    function undisburse(uint256 loanId, uint256 amount) external restricted {
-        _undisburse(loanId, amount);
+    function undisburse(uint256 loanId, uint256 amount, uint256 disbursementId) external restricted {
+        _undisburse(loanId, amount, disbursementId);
     }
 
     function recordPayment(uint256 loanId, RepaymentData calldata repayment)

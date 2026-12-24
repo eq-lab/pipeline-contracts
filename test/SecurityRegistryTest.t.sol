@@ -949,7 +949,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 lotId = securityRegistry.record(blId).lotId;
 
         vm.prank(address(minter));
-        loanRegistry.disburse(loanId, SENIOR);
+        loanRegistry.disburse(loanId, SENIOR, 0);
 
         vm.expectEmit(address(securityRegistry));
         emit SecurityRegistryUpgradeable.PriceStale(loanId, type(uint32).max, 8_500);
@@ -1409,7 +1409,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
 
         vm.warp(START + DAY);
         vm.prank(address(minter));
-        loanRegistry.disburse(loanId, SENIOR);
+        loanRegistry.disburse(loanId, SENIOR, 0);
         _perfect(blId);
         _revalue(blId, 10_000);
         assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
@@ -2536,7 +2536,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
 
     function _disburse(uint256 loanId, uint256 amount) private {
         vm.prank(address(minter));
-        loanRegistry.disburse(loanId, amount);
+        loanRegistry.disburse(loanId, amount, 0);
     }
 
     function _loanWithTerms() private returns (uint256 loanId) {

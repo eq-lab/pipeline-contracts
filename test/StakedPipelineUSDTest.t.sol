@@ -624,7 +624,7 @@ contract StakedPipelineUSDTest is PipelineTestSetUp {
         uint256 loanId = loanRegistry.drawLoan("metadataURI", economics);
 
         vm.prank(address(minter));
-        loanRegistry.disburse(loanId, 30 * UNIT);
+        loanRegistry.disburse(loanId, 30 * UNIT, 0);
 
         vm.roll(150);
         vm.prank(loanRegistryManager);

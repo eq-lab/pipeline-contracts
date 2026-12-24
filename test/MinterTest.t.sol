@@ -391,6 +391,22 @@ contract MinterTest is PipelineTestSetUp {
         assertEq(loanRegistry.outstanding(loanId), 50);
     }
 
+    function test_reverseDisburseTakesBackTheNamedEntrysInterest() public {
+        _escrow(SENIOR_TRANCHE, 1);
+        uint256 loanId = _drawLoan();
+        uint256 half = SENIOR_TRANCHE / 2;
+        uint256 first = _disburse(loanId, half, 2);
+        skip(1 days);
+        _disburse(loanId, half, 3);
+        skip(1 days);
+
+        vm.prank(minterOps);
+        minter.reverseDisburse(loanId, half, _h(4), first);
+
+        uint256 remainingEarned = Math.ceilDiv(1 days * 100_000 * half, YEAR * 1e6);
+        assertApproxEqAbs(loanRegistry.loanMoney(loanId).accruedInterest, remainingEarned, 2);
+    }
+
     function test_repayLiveLoan() public {
         uint256 loanId = _loanReadyToRepay();
         uint256 vaultBefore = plUsd.balanceOf(address(sPlUsd));

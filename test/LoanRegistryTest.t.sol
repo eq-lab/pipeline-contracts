@@ -29,6 +29,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
     string constant METADATA_URI = "metadataURI";
 
     address staker = makeAddr("staker");
+    uint256 disbursements;
 
     function setUp() public override {
         super.setUp();
@@ -286,13 +287,13 @@ contract LoanRegistryTest is PipelineTestSetUp {
     function test_disburseReverts() public {
         vm.prank(address(minter));
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryNonExistentLoanId.selector);
-        loanRegistry.disburse(0, 1);
+        loanRegistry.disburse(0, 1, 0);
 
         uint256 loanId = _drawLoan();
 
         vm.prank(address(minter));
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidAmount.selector);
-        loanRegistry.disburse(loanId, 0);
+        loanRegistry.disburse(loanId, 0, 0);
 
         vm.prank(address(minter));
         vm.expectRevert(
@@ -302,7 +303,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
                 SENIOR_TRANCHE
             )
         );
-        loanRegistry.disburse(loanId, SENIOR_TRANCHE + 1);
+        loanRegistry.disburse(loanId, SENIOR_TRANCHE + 1, 0);
 
         _disburse(loanId, SENIOR_TRANCHE / 2);
         _setDefault(loanId);
@@ -313,14 +314,14 @@ contract LoanRegistryTest is PipelineTestSetUp {
                 LoanRegistryUpgradeable.LoanRegistryWrongCurrentStatus.selector, ILoanRegistry.LoanStatus.Default
             )
         );
-        loanRegistry.disburse(loanId, 1);
+        loanRegistry.disburse(loanId, 1, 0);
 
         vm.prank(loanRegistryManager);
         loanRegistry.cure(loanId);
 
         vm.prank(address(minter));
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryCarvedOut.selector);
-        loanRegistry.disburse(loanId, 1);
+        loanRegistry.disburse(loanId, 1, 0);
 
         uint256 closedLoanId = _drawLoan();
         vm.prank(loanRegistryManager);
@@ -332,19 +333,19 @@ contract LoanRegistryTest is PipelineTestSetUp {
                 LoanRegistryUpgradeable.LoanRegistryWrongCurrentStatus.selector, ILoanRegistry.LoanStatus.Closed
             )
         );
-        loanRegistry.disburse(closedLoanId, 1);
+        loanRegistry.disburse(closedLoanId, 1, 0);
     }
 
     function test_undisburse() public {
         uint256 loanId = _drawLoan();
         uint256 half = SENIOR_TRANCHE / 2;
-        _disburse(loanId, half);
+        uint256 disbursementId = _disburse(loanId, half);
 
         vm.expectEmit(address(loanRegistry));
         emit LoanRegistryUpgradeable.Undisbursed(loanId, half, 0);
 
         vm.prank(address(minter));
-        loanRegistry.undisburse(loanId, half);
+        loanRegistry.undisburse(loanId, half, disbursementId);
 
         ILoanRegistry.MutableLoanData memory loan = loanRegistryReader.mutableLoanData(loanId);
         assertEq(loan.disbursed, 0);
@@ -352,6 +353,27 @@ contract LoanRegistryTest is PipelineTestSetUp {
         assertEq(loanRegistry.outstanding(loanId), 0);
         assertEq(loanRegistryReader.outstandingTotal(), 0);
         assertEq(uint8(loan.status), uint8(ILoanRegistry.LoanStatus.Performing));
+    }
+
+    function test_reversedDisbursementsTakeBackTheInterestTheyAccrued() public {
+        uint256 loanId = _drawLoan();
+        uint256 half = SENIOR_TRANCHE / 2;
+        uint256 first = _disburse(loanId, half);
+        skip(DAY);
+        uint256 second = _disburse(loanId, half);
+        skip(DAY);
+
+        vm.prank(address(minter));
+        loanRegistry.undisburse(loanId, half, first);
+        _assertWithinRounding(_accruedInterest(loanId), _interest(DAY, RATE, half), 2);
+
+        vm.prank(address(minter));
+        loanRegistry.undisburse(loanId, half, second);
+        _assertWithinRounding(_accruedInterest(loanId), 0, 2);
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.closeLoan(loanId, ILoanRegistry.ClosureReason.Cancelled);
+        assertEq(uint8(loanRegistry.status(loanId)), uint8(ILoanRegistry.LoanStatus.Closed));
     }
 
     function test_undisburseReverts() public {
@@ -363,14 +385,14 @@ contract LoanRegistryTest is PipelineTestSetUp {
                 LoanRegistryUpgradeable.LoanRegistryWrongCurrentStatus.selector, ILoanRegistry.LoanStatus.Approved
             )
         );
-        loanRegistry.undisburse(loanId, 1);
+        loanRegistry.undisburse(loanId, 1, 0);
 
         _disburse(loanId, 300_000_000);
         _disburse(loanId, 200_000_000);
 
         vm.prank(address(minter));
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidAmount.selector);
-        loanRegistry.undisburse(loanId, 0);
+        loanRegistry.undisburse(loanId, 0, 0);
 
         _recordPayment(loanId, _principal(400_000_000));
 
@@ -378,7 +400,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
         vm.expectRevert(
             abi.encodeWithSelector(LoanRegistryUpgradeable.LoanRegistryAmountExceedsOutstanding.selector, 100_000_000)
         );
-        loanRegistry.undisburse(loanId, 200_000_000);
+        loanRegistry.undisburse(loanId, 200_000_000, 1);
 
         _setDefault(loanId);
         vm.prank(loanRegistryManager);
@@ -386,7 +408,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
         vm.prank(address(minter));
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryCarvedOut.selector);
-        loanRegistry.undisburse(loanId, 1);
+        loanRegistry.undisburse(loanId, 1, 0);
     }
 
     function test_recordPayment() public {
@@ -1116,14 +1138,14 @@ contract LoanRegistryTest is PipelineTestSetUp {
         assertEq(uint8(loan.closureReason), uint8(ILoanRegistry.ClosureReason.Cancelled));
 
         uint256 otherLoanId = _drawLoan();
-        _disburse(otherLoanId, 1_000);
+        uint256 disbursementId = _disburse(otherLoanId, 1_000);
 
         vm.prank(loanRegistryManager);
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryOutstandingNotZero.selector);
         loanRegistry.closeLoan(otherLoanId, ILoanRegistry.ClosureReason.Cancelled);
 
         vm.prank(address(minter));
-        loanRegistry.undisburse(otherLoanId, 1_000);
+        loanRegistry.undisburse(otherLoanId, 1_000, disbursementId);
 
         vm.prank(loanRegistryManager);
         loanRegistry.closeLoan(otherLoanId, ILoanRegistry.ClosureReason.Cancelled);
@@ -1645,10 +1667,10 @@ contract LoanRegistryTest is PipelineTestSetUp {
         vm.startPrank(address(minter));
 
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-        loanRegistry.disburse(loanId, 1);
+        loanRegistry.disburse(loanId, 1, 0);
 
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-        loanRegistry.undisburse(loanId, 1);
+        loanRegistry.undisburse(loanId, 1, 0);
 
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         loanRegistry.recordPayment(loanId, repayment);
@@ -1783,9 +1805,10 @@ contract LoanRegistryTest is PipelineTestSetUp {
         _disburse(loanId, SENIOR_TRANCHE);
     }
 
-    function _disburse(uint256 loanId, uint256 amount) private {
+    function _disburse(uint256 loanId, uint256 amount) private returns (uint256 disbursementId) {
+        disbursementId = disbursements++;
         vm.prank(address(minter));
-        loanRegistry.disburse(loanId, amount);
+        loanRegistry.disburse(loanId, amount, disbursementId);
     }
 
     function _recordPayment(uint256 loanId, ILoanRegistry.RepaymentData memory repayment)
