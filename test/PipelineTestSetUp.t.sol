@@ -80,6 +80,7 @@ contract PipelineTestSetUp is Test {
     address public tokenHolder = makeAddr("tokenHolder");
     address public treasury = makeAddr("treasury");
 
+    uint256 yieldBookings;
     uint256 minDeposit = 1_000_000_000;
     uint32 maxFeeBps = 2_000;
     uint256 maxResidual = 1_000;
@@ -613,7 +614,7 @@ contract PipelineTestSetUp is Test {
         deal(address(usdc), yieldSource, usdc.balanceOf(yieldSource) + amount);
 
         vm.prank(mintCaller);
-        minter.mintYield(amount);
+        minter.mintYield(amount, keccak256(abi.encode("yield", ++yieldBookings)));
     }
 
     function _setUpLoanRegistryRole() private {

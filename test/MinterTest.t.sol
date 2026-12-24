@@ -169,6 +169,8 @@ contract MinterTest is PipelineTestSetUp {
         minter.recordWireIn(address(minter), 10, 0, bytes32(0));
         vm.expectRevert(missing);
         minter.repay(loanId, repaymentData, 0, bytes32(0), 0);
+        vm.expectRevert(missing);
+        minter.mintYield(1, bytes32(0));
         vm.stopPrank();
 
         vm.startPrank(minterOps);
@@ -498,7 +500,7 @@ contract MinterTest is PipelineTestSetUp {
 
         vm.prank(mintCaller);
         vm.expectRevert(RateLimiterUpgradeable.RateLimiterExceedsTxLimit.selector);
-        minter.mintYield(1_000);
+        minter.mintYield(1_000, _h(1));
     }
 
     function test_reverseRepay() public {
@@ -711,10 +713,10 @@ contract MinterTest is PipelineTestSetUp {
         deal(address(usdc), yieldSource, 1_000);
 
         vm.expectEmit(address(minter));
-        emit MinterUpgradeable.YieldBooked(0, 700);
+        emit MinterUpgradeable.YieldBooked(0, 700, _h(1));
 
         vm.prank(mintCaller);
-        minter.mintYield(700);
+        minter.mintYield(700, _h(1));
 
         assertEq(usdc.balanceOf(yieldSource), 300);
         assertEq(usdc.balanceOf(yieldCustody), 700);
@@ -736,7 +738,7 @@ contract MinterTest is PipelineTestSetUp {
 
         vm.prank(mintCaller);
         vm.expectRevert(abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, yieldSource, 100, 101));
-        minter.mintYield(101);
+        minter.mintYield(101, _h(1));
 
         vm.prank(yieldSource);
         usdc.approve(address(minter), 50);
@@ -745,7 +747,7 @@ contract MinterTest is PipelineTestSetUp {
         vm.expectRevert(
             abi.encodeWithSelector(IERC20Errors.ERC20InsufficientAllowance.selector, address(minter), 50, 100)
         );
-        minter.mintYield(100);
+        minter.mintYield(100, _h(1));
         assertEq(minterReader.pendingYield(), 0);
     }
 
@@ -764,8 +766,11 @@ contract MinterTest is PipelineTestSetUp {
         _recover(loanId, 500 * UNIT, 20 * UNIT, 4);
         deal(address(usdc), yieldSource, 20 * UNIT);
 
-        vm.prank(mintCaller);
-        minter.mintPocketInterest(loanId, 20 * UNIT);
+        vm.startPrank(mintCaller);
+        minter.mintPocketInterest(loanId, 20 * UNIT, _h(5));
+        vm.expectRevert(MinterUpgradeable.MinterRefHashSeen.selector);
+        minter.mintPocketInterest(loanId, 20 * UNIT, _h(5));
+        vm.stopPrank();
 
         assertEq(usdc.balanceOf(yieldSource), 0);
         assertEq(usdc.balanceOf(yieldCustody), 20 * UNIT);
@@ -792,13 +797,13 @@ contract MinterTest is PipelineTestSetUp {
 
         vm.prank(mintCaller);
         vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketNotOpened.selector, loanId));
-        minter.mintPocketInterest(loanId, 1);
+        minter.mintPocketInterest(loanId, 1, _h(3));
 
         _default(loanId);
 
         vm.prank(mintCaller);
         vm.expectRevert(abi.encodeWithSelector(PocketUpgradeable.PocketNoHolders.selector, loanId));
-        minter.mintPocketInterest(loanId, 1);
+        minter.mintPocketInterest(loanId, 1, _h(3));
         assertEq(usdc.balanceOf(yieldSource), 1);
     }
 
@@ -810,7 +815,27 @@ contract MinterTest is PipelineTestSetUp {
 
         vm.prank(mintCaller);
         vm.expectRevert(RateLimiterUpgradeable.RateLimiterExceedsTxLimit.selector);
-        minter.mintPocketInterest(0, 1_000);
+        minter.mintPocketInterest(0, 1_000, _h(1));
+    }
+
+    function test_aRetriedYieldBookingLeavesNextMonthsInterestAtTheSource() public {
+        (address alice,) = _wireInLp(1_000 * UNIT, 1);
+        vm.warp(YIELD_EPOCH);
+        deal(address(usdc), yieldSource, 200 * UNIT);
+
+        vm.startPrank(mintCaller);
+        minter.mintYield(100 * UNIT, _h(2));
+        vm.expectRevert(MinterUpgradeable.MinterRefHashSeen.selector);
+        minter.mintYield(100 * UNIT, _h(2));
+        vm.stopPrank();
+
+        assertEq(usdc.balanceOf(yieldSource), 100 * UNIT);
+        assertEq(minterReader.pendingYield(), 100 * UNIT);
+
+        vm.warp(3 * YIELD_EPOCH);
+        minter.releaseYield();
+        _assertAbout(_worth(alice), 1_100 * UNIT);
+        _assertBacked();
     }
 
     function test_recordExpense() public {
@@ -908,9 +933,9 @@ contract MinterTest is PipelineTestSetUp {
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         minter.recordWireIn(address(minter), 1, 0, _h(2));
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-        minter.mintYield(1);
+        minter.mintYield(1, _h(3));
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-        minter.mintPocketInterest(loanId, 1);
+        minter.mintPocketInterest(loanId, 1, _h(5));
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         minter.repay(loanId, repaymentData, 0, _h(4), 0);
         vm.stopPrank();
@@ -957,11 +982,11 @@ contract MinterTest is PipelineTestSetUp {
 
         vm.prank(mintCaller);
         vm.expectRevert(MinterUpgradeable.MinterInvalidAmount.selector);
-        minter.mintYield(0);
+        minter.mintYield(0, _h(1));
 
         vm.prank(mintCaller);
         vm.expectRevert(MinterUpgradeable.MinterInvalidAmount.selector);
-        minter.mintPocketInterest(0, 0);
+        minter.mintPocketInterest(0, 0, _h(1));
 
         vm.expectRevert(MinterUpgradeable.MinterInvalidAmount.selector);
         minter.requestWireOut(0);
