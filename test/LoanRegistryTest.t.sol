@@ -1464,6 +1464,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
         repayment.offtakerReceived = SENIOR_TRANCHE + interest;
         assertGt(repayment.offtakerReceived, FACILITY);
         _recordPayment(loanId, repayment);
+        skip(REVERSAL_WINDOW);
 
         vm.prank(loanRegistryManager);
         loanRegistry.closeLoan(loanId, ILoanRegistry.ClosureReason.ScheduledMaturity);
