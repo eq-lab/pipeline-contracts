@@ -544,6 +544,7 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
         view
         returns (uint256 term, bool priceStale)
     {
+        if (countedQuantity == 0) return (0, false);
         if (!_isGoods(recordData.protection)) return (countedQuantity * PAR_VALUE, false);
         if (!recordData.hasMark) return (0, true);
 

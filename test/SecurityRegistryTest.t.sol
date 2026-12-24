@@ -1132,6 +1132,29 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(_defaultBreachAt(loanId), day3);
     }
 
+    function test_aLotCountedAtNothingNeedsNoPrice() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 goods = _active(loanId, _bl(10_000));
+        _revalue(goods, 10_000);
+        uint256 marked = _active(loanId, _bl(10_000));
+        _revalue(marked, 10_000);
+        uint256 unmarked = _active(loanId, _bl(10_000));
+        _inspect(marked, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 0));
+        _inspect(unmarked, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 0));
+        skip(3 * DAY);
+        uint32 ltvBps = _expectedLtv(loanId, 6_000_000 * UNIT);
+
+        vm.expectEmit(address(securityRegistry));
+        emit SecurityRegistryUpgradeable.MarginCall(loanId, ltvBps, 8_500, vm.getBlockTimestamp() + 7 * DAY);
+        vm.expectEmit(address(securityRegistry));
+        emit SecurityRegistryUpgradeable.DefaultBreach(loanId, ltvBps, 9_000);
+
+        _revalue(goods, 6_000);
+        assertEq(_marginCallAt(loanId), vm.getBlockTimestamp());
+        assertEq(_defaultBreachAt(loanId), vm.getBlockTimestamp());
+        assertFalse(securityRegistryReader.coverageDetail(loanId).priceStale);
+    }
+
     function test_separateLotsAddUpAndEnforcementStopsCounting() public {
         uint256 loanId = _loanWithTerms();
         uint256 first = _active(loanId, _bl(5_000));
