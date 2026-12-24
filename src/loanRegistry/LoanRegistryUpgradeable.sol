@@ -107,6 +107,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         mapping(uint256 loanId => mapping(uint256 repaymentId => bool)) reversedRepayments;
         mapping(uint256 loanId => mapping(uint256 epochId => EconomicsEpoch)) economicsEpochs;
         mapping(uint256 loanId => uint256) lastRepaymentAt;
+        mapping(uint256 loanId => mapping(uint256 disbursementId => uint256)) disbursementMarks;
     }
 
     // keccak256(abi.encode(uint256(keccak256("pipeline.storage.LoanRegistry")) - 1)) & ~bytes32(uint256(0xff))
@@ -237,7 +238,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         }
     }
 
-    function _disburse(uint256 loanId, uint256 amount) internal whenNotPaused {
+    function _disburse(uint256 loanId, uint256 amount, uint256 disbursementId) internal whenNotPaused {
         LoanRegistryStorage storage $ = _getLoanRegistryStorage();
         MutableLoanData storage loan = _existingLoan($, loanId);
 
@@ -253,6 +254,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
 
         bool isFirst = _advanceEpoch($, loanId);
 
+        $.disbursementMarks[loanId][disbursementId] = _openEpoch($, loanId, loan).rateSeconds;
         loan.disbursed = disbursed;
         if (isFirst) loan.status = LoanStatus.Performing;
         $.outstandingTotal += amount;
@@ -261,7 +263,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         if (isFirst) emit StatusUpdated(loanId, LoanStatus.Performing);
     }
 
-    function _undisburse(uint256 loanId, uint256 amount) internal whenNotPaused {
+    function _undisburse(uint256 loanId, uint256 amount, uint256 disbursementId) internal whenNotPaused {
         LoanRegistryStorage storage $ = _getLoanRegistryStorage();
         MutableLoanData storage loan = _existingLoan($, loanId);
 
@@ -274,6 +276,11 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
 
         _advanceEpoch($, loanId);
 
+        EconomicsEpoch storage openEpoch = _openEpoch($, loanId, loan);
+        openEpoch.accruedInterest = Math.saturatingSub(
+            openEpoch.accruedInterest,
+            (openEpoch.rateSeconds - $.disbursementMarks[loanId][disbursementId]) * amount / (YEAR * ONE)
+        );
         loan.disbursed -= amount;
         $.outstandingTotal -= amount;
 

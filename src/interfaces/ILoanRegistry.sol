@@ -79,9 +79,9 @@ interface ILoanRegistry {
 
     function updateMutable(uint256 loanId, LoanStatus newStatus, string calldata metadataURI) external;
 
-    function disburse(uint256 loanId, uint256 amount) external;
+    function disburse(uint256 loanId, uint256 amount, uint256 disbursementId) external;
 
-    function undisburse(uint256 loanId, uint256 amount) external;
+    function undisburse(uint256 loanId, uint256 amount, uint256 disbursementId) external;
 
     function recordPayment(uint256 loanId, RepaymentData calldata repayment)
         external

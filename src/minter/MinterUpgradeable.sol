@@ -277,7 +277,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         _consumeRef($, refHash);
         _subBankCash($, amount);
 
-        $.loanRegistry.disburse(loanId, amount);
+        $.loanRegistry.disburse(loanId, amount, $.nextCashEntryId);
         _syncDebt($, loanId);
 
         entryId = $.nextCashEntryId++;
@@ -295,7 +295,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         _consumeRef($, refHash);
         $.bankCash += amount;
 
-        $.loanRegistry.undisburse(loanId, amount);
+        $.loanRegistry.undisburse(loanId, amount, originalId);
         _syncDebt($, loanId);
 
         original.reversed = true;
