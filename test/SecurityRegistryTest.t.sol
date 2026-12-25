@@ -353,6 +353,37 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(docs[17].hash, _h(13));
     }
 
+    function test_evidenceIsReportedAsAnAddedDoc() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 recordId = _register(loanId, 0, _bl(10));
+
+        vm.expectEmit(address(securityRecordNft));
+        emit PipelineSecurityRecordNft.DocAdded(loanId, recordId, ISecurityRecordNft.DocKind.Perfection, _h(9));
+        _perfect(recordId);
+
+        _setDefault(loanId);
+        _startEnforcement(recordId);
+
+        vm.expectEmit(address(securityRecordNft));
+        emit PipelineSecurityRecordNft.DocAdded(loanId, recordId, ISecurityRecordNft.DocKind.Proceeds, _h(13));
+        _markEnforced(recordId);
+    }
+
+    function test_setInspectorsRejectsAZeroOrRepeatedInspector() public {
+        address[] memory panel = new address[](2);
+        panel[0] = inspector;
+
+        vm.prank(securityRiskCouncil);
+        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftZeroAddress.selector);
+        securityRecordNft.setInspectors(panel);
+
+        panel[1] = inspector;
+
+        vm.prank(securityRiskCouncil);
+        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftDuplicateInspector.selector);
+        securityRecordNft.setInspectors(panel);
+    }
+
     function test_addDoc() public {
         uint256 loanId = _loanWithTerms();
         uint256 recordId = _register(loanId, 0, _bl(10));
@@ -1273,6 +1304,16 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _setTerms(loanId, _copperTerms());
         assertEq(_marginCallAt(loanId), 0);
         assertEq(_defaultBreachAt(loanId), 0);
+    }
+
+    function test_setTermsRejectsAZeroAdvanceRatio() public {
+        uint256 loanId = _drawLoan(true);
+        ISecurityRegistry.Terms memory terms = _copperTerms();
+        terms.advanceRatioBps = 0;
+
+        vm.prank(securityRiskCouncil);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryInvalidRatio.selector);
+        securityRegistry.setTerms(loanId, terms);
     }
 
     function test_setTermsRejections() public {
