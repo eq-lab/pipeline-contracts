@@ -4,6 +4,7 @@ pragma solidity ^0.8.34;
 import {Test} from "forge-std/Test.sol";
 
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {UpgradeableBeacon} from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {AccessManager} from "@openzeppelin/contracts/access/manager/AccessManager.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
@@ -32,6 +33,7 @@ import {VerifiedRequestsQueueUpgradeable} from "../src/requestsQueue/VerifiedReq
 import {MinterUpgradeable} from "../src/minter/MinterUpgradeable.sol";
 import {SecurityRegistryUpgradeable} from "../src/securityRegistry/SecurityRegistryUpgradeable.sol";
 import {DealTokenFactoryUpgradeable} from "../src/dealTokenFactory/DealTokenFactoryUpgradeable.sol";
+import {DealToken} from "../src/dealTokenFactory/DealToken.sol";
 
 import {USDCMock} from "./mocks/USDCMock.t.sol";
 
@@ -51,6 +53,7 @@ contract PipelineTestSetUp is Test {
     PipelineSecurityRecordNft public securityRecordNft;
     PipelineSecurityRegistryReader public securityRegistryReader;
     PipelineDealTokenFactory public dealTokenFactory;
+    UpgradeableBeacon public dealTokenBeacon;
     USDCMock public usdc = new USDCMock();
 
     uint256 depositVerifierPrivateKey = uint256(bytes32("depositVerifier"));
@@ -264,9 +267,11 @@ contract PipelineTestSetUp is Test {
     }
 
     function _setUpDealTokenFactory() private {
+        dealTokenBeacon = new UpgradeableBeacon(address(new DealToken()), address(authority));
         PipelineDealTokenFactory implementation = new PipelineDealTokenFactory();
-        bytes memory data =
-            abi.encodeCall(PipelineDealTokenFactory.initialize, (address(authority), address(loanRegistry)));
+        bytes memory data = abi.encodeCall(
+            PipelineDealTokenFactory.initialize, (address(authority), address(loanRegistry), address(dealTokenBeacon))
+        );
         dealTokenFactory = PipelineDealTokenFactory(address(new ERC1967Proxy(address(implementation), data)));
 
         vm.prank(admin);

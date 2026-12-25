@@ -4,6 +4,7 @@ pragma solidity ^0.8.34;
 import {
     AccessManagedUpgradeable
 } from "@openzeppelin/contracts-upgradeable/access/manager/AccessManagedUpgradeable.sol";
+import {BeaconProxy} from "@openzeppelin/contracts/proxy/beacon/BeaconProxy.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
@@ -32,6 +33,7 @@ abstract contract DealTokenFactoryUpgradeable is AccessManagedUpgradeable, IDeal
     struct DealTokenFactoryStorage {
         ILoanRegistry loanRegistry;
         mapping(uint256 loanId => Deal) deals;
+        address dealTokenBeacon;
     }
 
     // keccak256(abi.encode(uint256(keccak256("pipeline.storage.DealTokenFactory")) - 1)) & ~bytes32(uint256(0xff))
@@ -44,8 +46,14 @@ abstract contract DealTokenFactoryUpgradeable is AccessManagedUpgradeable, IDeal
         }
     }
 
-    function __DealTokenFactory_init_unchained(address _loanRegistry) internal onlyInitializing {
-        _setLoanRegistry(_getDealTokenFactoryStorage(), _loanRegistry);
+    function __DealTokenFactory_init_unchained(address _loanRegistry, address _dealTokenBeacon)
+        internal
+        onlyInitializing
+    {
+        if (_dealTokenBeacon == address(0)) revert DealTokenFactoryZeroAddress();
+        DealTokenFactoryStorage storage $ = _getDealTokenFactoryStorage();
+        _setLoanRegistry($, _loanRegistry);
+        $.dealTokenBeacon = _dealTokenBeacon;
     }
 
     function registerDeal(uint256 loanId) external restricted returns (Deal memory dealData) {
@@ -53,8 +61,7 @@ abstract contract DealTokenFactoryUpgradeable is AccessManagedUpgradeable, IDeal
         _loanOutstanding($, loanId);
         if ($.deals[loanId].debt != address(0)) revert DealTokenFactoryAlreadyRegistered(loanId);
 
-        (string memory name, string memory symbol) = _metadata(loanId);
-        dealData.debt = address(new DealToken{salt: bytes32(loanId)}(name, symbol));
+        dealData.debt = address(new BeaconProxy{salt: bytes32(loanId)}($.dealTokenBeacon, _initData(loanId)));
         $.deals[loanId] = dealData;
 
         emit DealRegistered(loanId, dealData.debt);
@@ -90,13 +97,17 @@ abstract contract DealTokenFactoryUpgradeable is AccessManagedUpgradeable, IDeal
     }
 
     function debtAddress(uint256 loanId) external view returns (address) {
-        (string memory name, string memory symbol) = _metadata(loanId);
-        bytes32 initCodeHash = keccak256(abi.encodePacked(type(DealToken).creationCode, abi.encode(name, symbol)));
+        bytes memory constructorArgs = abi.encode(_getDealTokenFactoryStorage().dealTokenBeacon, _initData(loanId));
+        bytes32 initCodeHash = keccak256(abi.encodePacked(type(BeaconProxy).creationCode, constructorArgs));
         return Create2.computeAddress(bytes32(loanId), initCodeHash);
     }
 
     function loanRegistry() external view returns (address) {
         return address(_getDealTokenFactoryStorage().loanRegistry);
+    }
+
+    function dealTokenBeacon() external view returns (address) {
+        return _getDealTokenFactoryStorage().dealTokenBeacon;
     }
 
     function _setLoanRegistry(DealTokenFactoryStorage storage $, address newLoanRegistry) private {
@@ -118,6 +129,11 @@ abstract contract DealTokenFactoryUpgradeable is AccessManagedUpgradeable, IDeal
 
     function _loanOutstanding(DealTokenFactoryStorage storage $, uint256 loanId) private view returns (uint256) {
         return $.loanRegistry.outstanding(loanId);
+    }
+
+    function _initData(uint256 loanId) private pure returns (bytes memory) {
+        (string memory name, string memory symbol) = _metadata(loanId);
+        return abi.encodeCall(DealToken.initialize, (name, symbol));
     }
 
     function _metadata(uint256 loanId) private pure returns (string memory name, string memory symbol) {

@@ -11,9 +11,9 @@ contract PipelineDealTokenFactory is UUPSUpgradeable, DealTokenFactoryUpgradeabl
         _disableInitializers();
     }
 
-    function initialize(address authority, address loanRegistry) external initializer {
+    function initialize(address authority, address loanRegistry, address dealTokenBeacon) external initializer {
         __AccessManaged_init(authority);
-        __DealTokenFactory_init_unchained(loanRegistry);
+        __DealTokenFactory_init_unchained(loanRegistry, dealTokenBeacon);
     }
 
     function _authorizeUpgrade(address newImplementation) internal override restricted {}

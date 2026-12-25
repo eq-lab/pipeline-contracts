@@ -13,6 +13,7 @@ import {DeployLoanRegistryReader} from "./deployers/DeployLoanRegistryReader.sol
 import {DeploySecurityRecordNft} from "./deployers/DeploySecurityRecordNft.sol";
 import {DeploySecurityRegistry} from "./deployers/DeploySecurityRegistry.sol";
 import {DeploySecurityRegistryReader} from "./deployers/DeploySecurityRegistryReader.sol";
+import {DeployDealTokenBeacon} from "./deployers/DeployDealTokenBeacon.sol";
 import {DeployDealTokenFactory} from "./deployers/DeployDealTokenFactory.sol";
 import {DeployMinter} from "./deployers/DeployMinter.sol";
 import {DeployMinterReader} from "./deployers/DeployMinterReader.sol";
@@ -35,6 +36,7 @@ contract Deploy is Script {
         (address securityRecordNft,) = (new DeploySecurityRecordNft(tag)).deployUpgradeable();
         (address securityRegistry,) = (new DeploySecurityRegistry(tag)).deployUpgradeable();
         address securityRegistryReader = (new DeploySecurityRegistryReader(tag)).deployPlain();
+        (new DeployDealTokenBeacon(tag)).deployPlain();
         (address dealTokenFactory,) = (new DeployDealTokenFactory(tag)).deployUpgradeable();
         (address minter,) = (new DeployMinter(tag)).deployUpgradeable();
         (new DeployMinterReader(tag)).deployPlain();
