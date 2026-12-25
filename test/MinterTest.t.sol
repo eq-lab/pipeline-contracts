@@ -1234,7 +1234,7 @@ contract MinterTest is PipelineTestSetUp {
         (address a,) = _wireInLp(600 * UNIT, 1);
         address b = _holderOutsideVault(400 * UNIT, 2);
         (uint256 recovered, uint256 writtenOff) = _twoDefaults(500 * UNIT, 500 * UNIT);
-        assertEq(pocket.exposure(recovered), 400 * UNIT);
+        assertEq(pocket.exposure(recovered), 0);
 
         vm.roll(300);
         _recover(recovered, 500 * UNIT, 0, 5);

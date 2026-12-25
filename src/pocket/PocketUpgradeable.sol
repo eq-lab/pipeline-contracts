@@ -132,19 +132,15 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
     function settle(uint256 loanId) external returns (uint256 released) {
         PocketStorage storage $ = _getPocketStorage();
         PocketData storage pocketData = _openedPocket($, loanId);
-        uint256 snapshotBlock = pocketData.snapshotBlock;
 
-        Uncovered[] memory _uncovered = _uncoveredFrom($, snapshotBlock, true);
+        Uncovered[] memory _uncovered = _uncoveredFrom($, pocketData.snapshotBlock, true);
         for (uint256 i; i < _uncovered.length; ++i) {
             if (_uncovered[i].closed) $.carvedOut.remove(_uncovered[i].loanId);
         }
 
-        uint256 reserved = pocketData.reserved;
-        uint256 loanExposure = _exposureIn(_uncovered, loanId, snapshotBlock);
-        if (reserved > loanExposure) {
-            released = reserved - loanExposure;
-            _settle($, pocketData, loanId, released);
-        }
+        released = pocketData.releasedPrincipal;
+        _settleHolding($);
+        released = pocketData.releasedPrincipal - released;
     }
 
     function claimable(uint256 loanId, address holder) external view returns (uint256) {
@@ -159,7 +155,8 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
 
     function exposure(uint256 loanId) external view returns (uint256) {
         PocketStorage storage $ = _getPocketStorage();
-        return _exposureOf($, loanId, _openedPocket($, loanId).snapshotBlock);
+        PocketData storage pocketData = _openedPocket($, loanId);
+        return pocketData.reserved - _releasable($, pocketData, loanId);
     }
 
     function claimed(uint256 loanId, address holder) external view returns (uint256) {
@@ -451,6 +448,7 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         pocketData.reserved = repaid - restored;
         pocketData.releasedTotal -= locked + interest;
         pocketData.releasedPrincipal -= locked;
+        _syncHolding($, pocketData, pocketId);
 
         uint256 released = _releasable($, pocketData, pocketId);
         _releaseReserved($, pocketData, pocketId, released);
@@ -541,22 +539,9 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
 
     function _settleHolding(PocketStorage storage $) private {
         uint256[] memory loanIds = $.holding.values();
-        uint256 from = type(uint256).max;
+        uint256[] memory left = _releasables($, loanIds);
         for (uint256 i; i < loanIds.length; ++i) {
-            PocketData storage pocketData = $.pockets[loanIds[i]];
-            if (pocketData.reserved != 0) from = Math.min(from, pocketData.snapshotBlock);
-        }
-        if (from == type(uint256).max) return;
-
-        Uncovered[] memory _uncovered = _uncoveredFrom($, from, false);
-        for (uint256 i; i < loanIds.length; ++i) {
-            uint256 loanId = loanIds[i];
-            PocketData storage pocketData = $.pockets[loanId];
-            uint256 reserved = pocketData.reserved;
-            if (reserved == 0) continue;
-
-            uint256 loanExposure = _exposureIn(_uncovered, loanId, pocketData.snapshotBlock);
-            if (reserved > loanExposure) _settle($, pocketData, loanId, reserved - loanExposure);
+            if (left[i] != 0) _settle($, $.pockets[loanIds[i]], loanIds[i], left[i]);
         }
     }
 
@@ -635,21 +620,54 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
     function _releasable(PocketStorage storage $, PocketData storage pocketData, uint256 loanId)
         private
         view
-        returns (uint256)
+        returns (uint256 released)
     {
-        uint256 reserved = pocketData.reserved;
-        if (reserved == 0) return 0;
+        if (pocketData.reserved == 0) return 0;
 
-        uint256 loanExposure = _exposureOf($, loanId, pocketData.snapshotBlock);
-        return reserved > loanExposure ? reserved - loanExposure : 0;
+        uint256[] memory loanIds = $.holding.values();
+        uint256[] memory left = _releasables($, loanIds);
+        for (uint256 i; i < loanIds.length; ++i) {
+            if (loanIds[i] == loanId) released = left[i];
+        }
     }
 
-    function _exposureOf(PocketStorage storage $, uint256 loanId, uint256 snapshotBlock)
+    function _releasables(PocketStorage storage $, uint256[] memory loanIds)
         private
         view
-        returns (uint256)
+        returns (uint256[] memory left)
     {
-        return _exposureIn(_uncoveredFrom($, snapshotBlock, false), loanId, snapshotBlock);
+        left = new uint256[](loanIds.length);
+        uint256 from = type(uint256).max;
+        for (uint256 i; i < loanIds.length; ++i) {
+            PocketData storage pocketData = $.pockets[loanIds[i]];
+            left[i] = pocketData.reserved;
+            if (left[i] != 0) from = Math.min(from, pocketData.snapshotBlock);
+        }
+        if (from == type(uint256).max) return left;
+
+        Uncovered[] memory _uncovered = _uncoveredFrom($, from, false);
+        for (uint256 i; i < _uncovered.length; ++i) {
+            for (uint256 j = i + 1; j < _uncovered.length; ++j) {
+                if (_uncovered[j].snapshotBlock < _uncovered[i].snapshotBlock) {
+                    (_uncovered[i], _uncovered[j]) = (_uncovered[j], _uncovered[i]);
+                }
+            }
+
+            Uncovered memory gap = _uncovered[i];
+            uint256 total;
+            for (uint256 k; k < loanIds.length; ++k) {
+                if (_keepsBackFor($, loanIds[k], gap)) total += left[k];
+            }
+            uint256 amount = Math.min(gap.amount, total);
+            for (uint256 k; amount != 0; ++k) {
+                if (!_keepsBackFor($, loanIds[k], gap)) continue;
+
+                uint256 share = Math.mulDiv(amount, left[k], total);
+                total -= left[k];
+                amount -= share;
+                left[k] -= share;
+            }
+        }
     }
 
     function _uncoveredFrom(PocketStorage storage $, uint256 from, bool readClosed)
@@ -677,16 +695,8 @@ abstract contract PocketUpgradeable is PausableUpgradeable, IPocket {
         }
     }
 
-    function _exposureIn(Uncovered[] memory _uncovered, uint256 loanId, uint256 snapshotBlock)
-        private
-        pure
-        returns (uint256 total)
-    {
-        for (uint256 i; i < _uncovered.length; ++i) {
-            if (_uncovered[i].loanId != loanId && _uncovered[i].snapshotBlock >= snapshotBlock) {
-                total += _uncovered[i].amount;
-            }
-        }
+    function _keepsBackFor(PocketStorage storage $, uint256 loanId, Uncovered memory gap) private view returns (bool) {
+        return loanId != gap.loanId && $.pockets[loanId].snapshotBlock <= gap.snapshotBlock;
     }
 
     function _outstandingOf(PocketStorage storage $, uint256 pocketId) private view returns (uint256) {
