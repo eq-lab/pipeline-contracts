@@ -26,6 +26,7 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
         bool hasGoodsUnit;
         Unit goodsUnit;
         bool enforcementStarted;
+        bytes32 goodsCommodityHash;
     }
 
     event RecordRegistered(uint256 indexed loanId, uint256 indexed recordId, uint256 lotId, Protection protection);
@@ -68,6 +69,7 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
     error SecurityRegistryInvalidQuantity();
     error SecurityRegistryInvalidUnit();
     error SecurityRegistryUnitMismatch();
+    error SecurityRegistryCommodityMismatch();
     error SecurityRegistryInvalidLocation();
     error SecurityRegistryInvalidCommodity();
     error SecurityRegistryLoanClosed();
@@ -643,11 +645,15 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
         }
 
         if (_isGoods(newRecord.protection)) {
+            bytes32 commodityHash = keccak256(bytes(newRecord.details.commodity));
             if (!lotData.hasGoodsUnit) {
                 lotData.hasGoodsUnit = true;
                 lotData.goodsUnit = newRecord.unit;
+                lotData.goodsCommodityHash = commodityHash;
             } else if (lotData.goodsUnit != newRecord.unit) {
                 revert SecurityRegistryUnitMismatch();
+            } else if (lotData.goodsCommodityHash != commodityHash) {
+                revert SecurityRegistryCommodityMismatch();
             }
         }
         return lotId;

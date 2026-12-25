@@ -171,7 +171,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _expectRegisterRevert(loanId, 0, newRecord, PipelineSecurityRecordNft.SecurityRecordNftTooManyDocs.selector);
     }
 
-    function test_lotsKeepOneLoanAndOneGoodsUnit() public {
+    function test_lotsKeepOneLoanOneGoodsUnitAndOneCommodity() public {
         uint256 loanId = _loanWithTerms();
         uint256 blId = _register(loanId, 0, _bl(10_000));
         uint256 lotId = securityRegistry.record(blId).lotId;
@@ -185,6 +185,11 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         ISecurityRegistry.NewRecord memory dmt = _bl(10);
         dmt.unit = ISecurityRegistry.Unit.Dmt;
         _expectRegisterRevert(loanId, lotId, dmt, SecurityRegistryUpgradeable.SecurityRegistryUnitMismatch.selector);
+        ISecurityRegistry.NewRecord memory nickel = _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 9_984);
+        nickel.details.commodity = "Nickel ore";
+        _expectRegisterRevert(
+            loanId, lotId, nickel, SecurityRegistryUpgradeable.SecurityRegistryCommodityMismatch.selector
+        );
         _expectRegisterRevert(loanId, 99, _bl(10), SecurityRegistryUpgradeable.SecurityRegistryNonExistentLot.selector);
 
         uint256 otherLoanId = _loanWithTerms();
@@ -473,23 +478,6 @@ contract SecurityRegistryTest is PipelineTestSetUp {
 
         assertEq(securityRegistry.record(receivable).mark.benchmark, bytes32("PAR"));
         assertEq(securityRegistryReader.collateralValue(loanId), 10_500_000 * UNIT);
-    }
-
-    function test_handoverCarriesTheMarkOnlyForTheSameCommodity() public {
-        uint256 loanId = _loanWithTerms();
-        uint256 blId = _active(loanId, _bl(10_000));
-        _revalue(blId, 10_000);
-        uint256 lotId = securityRegistry.record(blId).lotId;
-
-        ISecurityRegistry.NewRecord memory nickel = _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 9_984);
-        nickel.details.commodity = "Nickel ore";
-        uint256 warehouse = _register(loanId, lotId, nickel);
-        _handover(blId, warehouse);
-
-        ISecurityRegistry.Record memory to = securityRegistry.record(warehouse);
-        assertFalse(to.hasMark);
-        assertEq(to.mark.valuePerUnit, 0);
-        assertEq(securityRegistryReader.collateralValue(loanId), 0);
     }
 
     function test_handoverKeepsANewerMarkOnTheIncomingRecord() public {
