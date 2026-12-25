@@ -347,7 +347,7 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
         uint64 defaultBreachAt = loanTerms.defaultBreachAt;
         $.terms[loanId] = newTerms;
         if (
-            loanTerms.marginCallRatioBps < loanTerms.advanceRatioBps
+            loanTerms.advanceRatioBps == 0 || loanTerms.marginCallRatioBps < loanTerms.advanceRatioBps
                 || loanTerms.defaultRatioBps < loanTerms.marginCallRatioBps
         ) revert SecurityRegistryInvalidRatio();
         loanTerms.marginCallAt = marginCallAt;

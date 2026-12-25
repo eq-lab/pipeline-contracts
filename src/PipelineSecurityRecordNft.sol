@@ -51,6 +51,7 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
     error SecurityRecordNftInvalidInspectionDate();
     error SecurityRecordNftTooManyInspections();
     error SecurityRecordNftDirectCallOnly();
+    error SecurityRecordNftDuplicateInspector();
 
     /// @custom:storage-location erc7201:pipeline.storage.SecurityRecordNft
     struct SecurityRecordNftStorage {
@@ -97,6 +98,8 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
     function addEvidence(uint256 recordId, DocKind kind, bytes32 hash) external {
         _onlySecurityRegistry();
         _getSecurityRecordNftStorage().details[recordId].docs.push(Doc({kind: kind, hash: hash}));
+
+        emit DocAdded(_context(recordId).loanId, recordId, kind, hash);
     }
 
     function addDoc(uint256 recordId, DocKind kind, bytes32 hash) external restricted {
@@ -151,7 +154,8 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
         EnumerableSet.AddressSet storage panel = $.inspectors;
         panel.clear();
         for (uint256 i; i < newInspectors.length; ++i) {
-            panel.add(newInspectors[i]);
+            if (newInspectors[i] == address(0)) revert SecurityRecordNftZeroAddress();
+            if (!panel.add(newInspectors[i])) revert SecurityRecordNftDuplicateInspector();
         }
 
         emit InspectorsSet(newInspectors);
