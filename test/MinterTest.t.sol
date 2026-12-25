@@ -75,6 +75,13 @@ contract MinterTest is PipelineTestSetUp {
         emit MinterUpgradeable.YieldCustodiansSet(other, custodians[1]);
         minter.setYieldCustodians(other, custodians[1]);
 
+        vm.expectRevert(MinterUpgradeable.MinterZeroAddress.selector);
+        minter.setYieldCustodians(address(0), custodians[1]);
+        vm.expectRevert(MinterUpgradeable.MinterZeroAddress.selector);
+        minter.setYieldCustodians(other, address(0));
+        vm.expectRevert(MinterUpgradeable.MinterSameValue.selector);
+        minter.setYieldCustodians(other, other);
+
         vm.stopPrank();
 
         MinterUpgradeable.AddressesConfig memory config = minterReader.addressesConfig();

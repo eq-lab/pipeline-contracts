@@ -40,6 +40,14 @@ contract WhitelistRegistryTest is PipelineTestSetUp {
         assert(!whitelistRegistry.isAllowed(user));
     }
 
+    function test_theZeroAddressCannotBeDisallowed() public {
+        vm.prank(whitelistAdmin);
+        vm.expectRevert(WhitelistAccessUpgradeable.WhitelistAccessZeroAddress.selector);
+        whitelistRegistry.disallow(address(0));
+
+        assert(whitelistRegistry.isAllowed(address(0)));
+    }
+
     function testFuzz_reverts(address user) public {
         vm.assume(!whitelistRegistry.isAllowed(user));
 

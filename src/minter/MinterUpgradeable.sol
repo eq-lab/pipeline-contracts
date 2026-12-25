@@ -529,6 +529,9 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
     }
 
     function setYieldCustodians(address source, address destination) external restricted {
+        if (source == address(0) || destination == address(0)) revert MinterZeroAddress();
+        if (source == destination) revert MinterSameValue();
+
         MinterStorage storage $ = _getMinterStorage();
         $.yieldSource = source;
         $.yieldDestination = destination;
