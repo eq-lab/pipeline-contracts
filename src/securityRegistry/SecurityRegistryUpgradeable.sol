@@ -365,6 +365,8 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
     {
         SecurityRegistryStorage storage $ = _getSecurityRegistryStorage();
         Record storage recordData = _existingRecord($, recordId);
+        if (!_isGoods(recordData.protection)) revert SecurityRegistryInvalidUnit();
+        _requireOpen(recordData);
 
         recordData.hasMark = true;
         recordData.mark = Mark({

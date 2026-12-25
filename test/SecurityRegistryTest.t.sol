@@ -1387,11 +1387,35 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         vm.prank(securityValuer);
         vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryNonExistentRecord.selector);
         securityRegistry.revalue(99, 1, LME, _h(1));
+    }
 
+    function test_revalueNeedsAnOpenGoodsRecord() public {
+        uint256 loanId = _loanWithTerms();
         uint256 cash = _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 1_000_000));
-        _revalue(cash, 2);
+        uint256 released = _register(loanId, 0, _bl(10));
+        _release(released);
+        uint256 enforced = _active(loanId, _bl(10));
+        _setDefault(loanId);
+        _startEnforcement(enforced);
+        _markEnforced(enforced);
+
+        vm.startPrank(securityValuer);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryInvalidUnit.selector);
+        securityRegistry.revalue(cash, 2 * UNIT, LME, _h(11));
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryWrongRecordStatus.selector);
+        securityRegistry.revalue(released, 2 * UNIT, LME, _h(11));
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryWrongRecordStatus.selector);
+        securityRegistry.revalue(enforced, 2 * UNIT, LME, _h(11));
+        vm.stopPrank();
+
+        bytes32 valuePerUnitSlot = bytes32(uint256(keccak256(abi.encode(cash, RECORDS_SLOT))) + 9);
+        vm.store(address(securityRegistry), valuePerUnitSlot, bytes32(2 * UNIT));
         assertEq(securityRegistry.record(cash).mark.valuePerUnit, 2 * UNIT);
-        assertEq(securityRegistryReader.collateralValue(loanId), 1_000_000 * UNIT);
+
+        PipelineSecurityRegistryReader.CoverageDetail memory detail = securityRegistryReader.coverageDetail(loanId);
+        assertEq(detail.records[0].recordId, cash);
+        assertEq(detail.records[0].valuePerUnit, UNIT);
+        assertEq(detail.value, 1_000_000 * UNIT);
     }
 
     function test_markAgeCoversTheCountedGoodsRecords() public {
