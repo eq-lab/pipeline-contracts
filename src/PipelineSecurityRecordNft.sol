@@ -183,10 +183,15 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
     function measured(uint256 inspectionId)
         external
         view
-        returns (bool measuresQuantity, uint256 quantity, uint256 grade)
+        returns (bool measuresQuantity, uint256 quantity, uint256 grade, uint64 inspectedAt)
     {
-        Inspection storage inspectionData = _getSecurityRecordNftStorage().inspections[inspectionId];
-        return (inspectionData.kind != InspectionKind.SamplingAssay, inspectionData.quantity, inspectionData.grade);
+        Inspection storage inspectionData = _existingInspection(_getSecurityRecordNftStorage(), inspectionId);
+        return (
+            inspectionData.kind != InspectionKind.SamplingAssay,
+            inspectionData.quantity,
+            inspectionData.grade,
+            inspectionData.inspectedAt
+        );
     }
 
     function inspection(uint256 inspectionId) external view returns (Inspection memory) {
@@ -274,6 +279,7 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
         if (becameLatest || inspectionData.kind == InspectionKind.SamplingAssay) {
             countedRecordId = _flagCountedRecord(inspectionData, context, becameLatest);
         }
+        if (outOfTolerance && latest.inspectionId != 0 && quantity > latest.quantity) becameLatest = false;
 
         $.securityRegistry
             .applyInspection(recordId, inspectionId, inspectedAt, quantity, becameLatest, flagged, countedRecordId);

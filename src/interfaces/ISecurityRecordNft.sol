@@ -99,5 +99,5 @@ interface ISecurityRecordNft {
     function measured(uint256 inspectionId)
         external
         view
-        returns (bool measuresQuantity, uint256 quantity, uint256 grade);
+        returns (bool measuresQuantity, uint256 quantity, uint256 grade, uint64 inspectedAt);
 }

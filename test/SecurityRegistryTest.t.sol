@@ -1608,6 +1608,9 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(inspection.varianceReferenceBps, 0);
         assertEq(inspection.variancePreviousBps, type(int32).max);
         assertEq(securityRegistry.record(recordId).flaggedBy, full);
+        assertEq(securityRegistryReader.collateralValue(loanId), 0);
+
+        _resolveFlag(recordId, full, ISecurityRegistry.FlagOutcome.Accepted);
         assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
     }
 
@@ -1800,11 +1803,12 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(flagged, _ids(warehouse, blId));
         assertEq(securityRegistry.record(blId).flaggedBy, found);
         assertEq(securityRegistry.record(warehouse).flaggedBy, found);
-        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 0);
         _expectHandoverRevert(blId, warehouse, SecurityRegistryUpgradeable.SecurityRegistryFlagged.selector);
 
         _resolveFlag(blId, found, ISecurityRegistry.FlagOutcome.Accepted);
         assertEq(securityRegistry.record(blId).referenceQuantity, 1_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
         _handover(blId, warehouse);
         assertEq(securityRegistry.record(warehouse).flaggedBy, found);
     }
@@ -1900,6 +1904,58 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         (, flagged) = _inspectFlagging(warehouse, _assay(97_000_000));
         assertEq(flagged.length, 0);
         assertEq(securityRegistry.record(blId).flaggedBy, assay);
+    }
+
+    function test_anOutOfToleranceRaiseWaitsForTheCouncil() public {
+        uint256 loanId = _loanWithTerms();
+        (uint256 blId, uint256 warehouse) = _lotBeforeHandover(loanId);
+        uint256 lotId = securityRegistry.record(blId).lotId;
+        uint256 cash = _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 500_000));
+
+        uint256 shortfall = _inspect(blId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 5_000));
+        uint64 calledAt = _marginCallAt(loanId);
+        assertEq(calledAt, vm.getBlockTimestamp());
+        _resolveFlag(blId, shortfall, ISecurityRegistry.FlagOutcome.TopUpRequired);
+
+        skip(5 * DAY);
+        _revalue(blId, 10_000);
+        (uint256 found, uint256[] memory flagged) =
+            _inspectFlagging(warehouse, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000));
+        assertEq(flagged, _ids(warehouse, blId));
+        assertEq(securityRegistry.latestInspection(lotId).inspectionId, shortfall);
+        assertEq(securityRegistryReader.collateralValue(loanId), 5_500_000 * UNIT);
+        assertEq(_marginCallAt(loanId), calledAt);
+
+        vm.prank(securityAgent);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryLtvTooHigh.selector);
+        securityRegistry.release(cash, _h(10));
+
+        _resolveFlag(blId, found, ISecurityRegistry.FlagOutcome.Accepted);
+        assertEq(securityRegistry.latestInspection(lotId).inspectionId, found);
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_500_000 * UNIT);
+        assertEq(_marginCallAt(loanId), 0);
+        _release(cash);
+    }
+
+    function test_anAcceptedRaiseCountsOnlyIfItIsStillTheNewest() public {
+        uint256 loanId = _loanWithTerms();
+        (uint256 recordId, uint256 shortfall) = _flaggedRecord(loanId, 5_000);
+        _resolveFlag(recordId, shortfall, ISecurityRegistry.FlagOutcome.Accepted);
+        uint256 lotId = securityRegistry.record(recordId).lotId;
+
+        skip(HOUR);
+        uint256 raise = _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 10_000));
+        assertEq(securityRegistry.record(recordId).flaggedBy, raise);
+        assertEq(securityRegistry.latestInspection(lotId).inspectionId, shortfall);
+
+        skip(HOUR);
+        uint256 recount = _inspect(recordId, _certificate(ISecurityRecordNft.InspectionKind.StockCount, 5_000));
+        assertEq(securityRegistry.latestInspection(lotId).inspectionId, recount);
+
+        _resolveFlag(recordId, raise, ISecurityRegistry.FlagOutcome.Accepted);
+        assertEq(securityRegistry.record(recordId).referenceQuantity, 1_000 * UNIT);
+        assertEq(securityRegistry.latestInspection(lotId).inspectionId, recount);
+        assertEq(securityRegistryReader.collateralValue(loanId), 4_000_000 * UNIT);
     }
 
     function test_aLaterBreachOnAnotherPaperTakesTheFlagOver() public {
@@ -2089,7 +2145,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         ISecurityRegistry.Record memory recordData = securityRegistry.record(recordId);
         assertEq(recordData.flaggedBy, later);
         assertEq(recordData.referenceQuantity, 1_000 * UNIT);
-        assertEq(securityRegistryReader.collateralValue(loanId), 8_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 7_360_000 * UNIT);
 
         vm.expectEmit(address(securityRegistry));
         emit SecurityRegistryUpgradeable.FlagResolved(
@@ -2171,7 +2227,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         ISecurityRegistry.Record memory recordData = securityRegistry.record(recordId);
         assertEq(recordData.flaggedBy, later);
         assertEq(recordData.referenceQuantity, 1_000 * UNIT);
-        assertEq(securityRegistryReader.collateralValue(loanId), 8_000_000 * UNIT);
+        assertEq(securityRegistryReader.collateralValue(loanId), 7_360_000 * UNIT);
         assertEq(authority.getSchedule(operationId), START + DAY);
 
         vm.prank(council);

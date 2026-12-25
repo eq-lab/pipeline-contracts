@@ -510,10 +510,21 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
     function _acceptInspection(SecurityRegistryStorage storage $, Record storage recordData, uint256 inspectionId)
         private
     {
-        (bool measuresQuantity, uint256 quantity, uint256 grade) = $.recordNft.measured(inspectionId);
+        (bool measuresQuantity, uint256 quantity, uint256 grade, uint64 inspectedAt) =
+            $.recordNft.measured(inspectionId);
         if (measuresQuantity) {
             if (quantity == 0) revert SecurityRegistryInvalidQuantity();
             recordData.referenceQuantity = quantity;
+
+            LatestInspection storage latest = $.latestInspections[recordData.lotId];
+            if (
+                inspectedAt > latest.inspectedAt
+                    || (inspectedAt == latest.inspectedAt && inspectionId > latest.inspectionId)
+            ) {
+                $.latestInspections[recordData.lotId] = LatestInspection({
+                    inspectionId: inspectionId, inspectedAt: inspectedAt, quantity: quantity
+                });
+            }
         }
         if (grade != 0) recordData.referenceGrade = grade;
     }
