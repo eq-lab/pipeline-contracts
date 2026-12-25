@@ -271,7 +271,7 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         MutableLoanData storage loan = _existingLoan($, loanId);
 
         if (amount == 0) revert LoanRegistryInvalidAmount();
-        _requireStatusRange(loan.status, LoanStatus.Performing, LoanStatus.Default);
+        _requireStatusRange(loan.status, LoanStatus.Performing, LoanStatus.WatchList);
         if (loan.carvedOut) revert LoanRegistryCarvedOut();
 
         uint256 loanOutstanding = _outstanding(loan);
@@ -581,6 +581,8 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         MutableLoanData storage loan,
         RepaymentData calldata repayment
     ) private view {
+        if (repayment.offtakerReceived == 0) revert LoanRegistryInvalidAmount();
+
         uint256 fees = repayment.mgmtFee + repayment.perfFee + repayment.oetAlloc;
         if (
             repayment.seniorPrincipalRepaid + repayment.seniorInterest + repayment.equityDistributed + fees
