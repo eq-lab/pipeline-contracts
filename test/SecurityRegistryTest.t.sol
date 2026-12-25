@@ -702,6 +702,62 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _expectPerfectRevert(lc, SecurityRegistryUpgradeable.SecurityRegistryLotEnforcementStarted.selector);
     }
 
+    function test_cancelEnforcementReturnsACuredLoansRecordToActive() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 blId = _active(loanId, _bl(10_000));
+        _revalue(blId, 10_000);
+        uint256 lotId = securityRegistry.record(blId).lotId;
+        uint256 warehouse = _register(loanId, lotId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 10_000));
+        _setDefault(loanId);
+        _startEnforcement(blId);
+        assertEq(securityRegistryReader.collateralValue(loanId), 0);
+        assertEq(_marginCallAt(loanId), START);
+
+        vm.prank(securityRiskCouncil);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryWrongLoanStatus.selector);
+        securityRegistry.cancelEnforcement(blId, _h(18));
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.cure(loanId);
+
+        vm.prank(securityRiskCouncil);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryWrongRecordStatus.selector);
+        securityRegistry.cancelEnforcement(warehouse, _h(18));
+
+        vm.expectEmit(address(securityRegistry));
+        emit SecurityRegistryUpgradeable.EnforcementCancelled(loanId, blId, _h(18));
+        vm.expectEmit(address(securityRegistry));
+        emit SecurityRegistryUpgradeable.MarginCallCured(loanId, _expectedLtv(loanId, 10_000_000 * UNIT));
+
+        vm.prank(securityRiskCouncil);
+        securityRegistry.cancelEnforcement(blId, _h(18));
+
+        assertEq(uint8(securityRegistry.record(blId).status), uint8(ISecurityRegistry.RecordStatus.Active));
+        assertEq(securityRegistryReader.collateralValue(loanId), 10_000_000 * UNIT);
+        assertEq(_marginCallAt(loanId), 0);
+        assertEq(_defaultBreachAt(loanId), 0);
+
+        _handover(blId, warehouse);
+        assertEq(uint8(securityRegistry.record(warehouse).status), uint8(ISecurityRegistry.RecordStatus.Active));
+    }
+
+    function test_aClosedLoansEnforcementCannotBeCancelled() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 blId = _active(loanId, _bl(10_000));
+        _setDefault(loanId);
+        _startEnforcement(blId);
+
+        vm.startPrank(loanRegistryManager);
+        dealTokenFactory.registerDeal(loanId);
+        loanRegistry.writeDown(loanId, loanRegistry.outstanding(loanId));
+        loanRegistry.closeDefaulted(loanId, ILoanRegistry.ClosureReason.Default);
+        vm.stopPrank();
+
+        vm.prank(securityRiskCouncil);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryWrongLoanStatus.selector);
+        securityRegistry.cancelEnforcement(blId, _h(18));
+    }
+
     function test_reportMandateBreachNeedsAnOpenLoan() public {
         uint256 loanId = _loanWithTerms();
 

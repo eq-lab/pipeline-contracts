@@ -44,6 +44,7 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
     );
     event MandateBreach(uint256 indexed loanId, bytes32 evidenceHash);
     event EnforcementStarted(uint256 indexed loanId, uint256 indexed recordId);
+    event EnforcementCancelled(uint256 indexed loanId, uint256 indexed recordId, bytes32 reasonHash);
     event RecordEnforced(uint256 indexed loanId, uint256 indexed recordId, bytes32 proceedsHash);
     event TermsSet(uint256 indexed loanId, Terms terms);
     event Revalued(
@@ -256,6 +257,20 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
 
         emit EnforcementStarted(recordData.loanId, recordId);
         _updateMarginCall($, recordData.loanId);
+    }
+
+    function cancelEnforcement(uint256 recordId, bytes32 reasonHash) external restricted whenNotPaused {
+        SecurityRegistryStorage storage $ = _getSecurityRegistryStorage();
+        Record storage recordData = _existingRecord($, recordId);
+        uint256 loanId = recordData.loanId;
+        _requireStatus(recordData, RecordStatus.UnderEnforcement);
+        if (_loanStatus($, loanId) >= ILoanRegistry.LoanStatus.Default) revert SecurityRegistryWrongLoanStatus();
+
+        recordData.status = RecordStatus.Active;
+        if (_counts(recordData.protection)) $.lots[recordData.lotId].enforcementStarted = false;
+
+        emit EnforcementCancelled(loanId, recordId, reasonHash);
+        _updateMarginCall($, loanId);
     }
 
     function markEnforced(uint256 recordId, bytes32 proceedsHash) external restricted whenNotPaused {

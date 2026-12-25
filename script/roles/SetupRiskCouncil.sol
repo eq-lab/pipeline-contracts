@@ -33,10 +33,11 @@ contract SetupRiskCouncil is Script, Deployments {
         registrySelectors[6] = PipelineLoanRegistry.cure.selector;
         registrySelectors[7] = PipelineLoanRegistry.closeDefaulted.selector;
 
-        bytes4[] memory securitySelectors = new bytes4[](3);
+        bytes4[] memory securitySelectors = new bytes4[](4);
         securitySelectors[0] = SecurityRegistryUpgradeable.setTerms.selector;
         securitySelectors[1] = SecurityRegistryUpgradeable.resolveFlag.selector;
         securitySelectors[2] = SecurityRegistryUpgradeable.releaseWithConsent.selector;
+        securitySelectors[3] = SecurityRegistryUpgradeable.cancelEnforcement.selector;
 
         bytes4[] memory nftSelectors = new bytes4[](1);
         nftSelectors[0] = PipelineSecurityRecordNft.setInspectors.selector;
