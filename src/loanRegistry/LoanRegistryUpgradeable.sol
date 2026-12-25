@@ -537,7 +537,8 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
     }
 
     function _close(LoanRegistryStorage storage $, uint256 loanId, ClosureReason reason, uint256 waived) private {
-        uint256 paid = $.repaymentTotals[loanId].seniorInterest;
+        RepaymentTotals storage totals = $.repaymentTotals[loanId];
+        uint256 paid = totals.seniorInterest + totals.interestFees;
 
         MutableLoanData storage loan = $.mutableLoanData[loanId];
         loan.status = LoanStatus.Closed;
@@ -591,11 +592,10 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
         }
 
         uint256 maxSeniorInterest = _accruedInterest($, loanId);
-        if (repayment.seniorInterest > maxSeniorInterest) {
-            revert LoanRegistryInterestExceedsMax(maxSeniorInterest);
-        }
+        uint256 grossInterest = repayment.seniorInterest + repayment.mgmtFee + repayment.perfFee;
+        if (grossInterest > maxSeniorInterest) revert LoanRegistryInterestExceedsMax(maxSeniorInterest);
 
-        uint256 feeCap = (repayment.seniorInterest + repayment.mgmtFee + repayment.perfFee) * $.maxFeeBps / BPS_ONE;
+        uint256 feeCap = grossInterest * $.maxFeeBps / BPS_ONE;
         if (fees > feeCap) revert LoanRegistryFeesExceedCap(feeCap);
 
         uint256 repaidAndWrittenDown = loan.repaid + repayment.seniorPrincipalRepaid + loan.writtenDown;

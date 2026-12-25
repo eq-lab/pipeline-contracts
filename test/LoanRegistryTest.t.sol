@@ -503,6 +503,16 @@ contract LoanRegistryTest is PipelineTestSetUp {
         );
         loanRegistry.recordPayment(loanId, repayment);
 
+        repayment.seniorInterest = 45_000_000;
+        repayment.mgmtFee = 4_000_000;
+        repayment.perfFee = 1_000_001;
+
+        vm.prank(address(minter));
+        vm.expectRevert(
+            abi.encodeWithSelector(LoanRegistryUpgradeable.LoanRegistryInterestExceedsMax.selector, 50_000_000)
+        );
+        loanRegistry.recordPayment(loanId, repayment);
+
         repayment = ILoanRegistry.RepaymentData({
             offtakerReceived: 31_250_001,
             seniorPrincipalRepaid: 0,
@@ -1209,6 +1219,26 @@ contract LoanRegistryTest is PipelineTestSetUp {
 
         assertEq(uint8(loanRegistry.status(loanId)), uint8(ILoanRegistry.LoanStatus.Closed));
         assertEq(_accruedInterest(loanId), 0);
+    }
+
+    function test_interestSettledCountsFeesAsPaid() public {
+        uint256 loanId = _drawAndDisburse();
+        skip(30 * DAY);
+        uint256 accrued = _accruedInterest(loanId);
+
+        ILoanRegistry.RepaymentData memory repayment = _principal(SENIOR_TRANCHE);
+        repayment.mgmtFee = accrued / 10;
+        repayment.seniorInterest = accrued - repayment.mgmtFee - 500;
+        repayment.offtakerReceived += repayment.seniorInterest + repayment.mgmtFee;
+        _recordPayment(loanId, repayment);
+        assertEq(_accruedInterest(loanId), 500);
+
+        skip(REVERSAL_WINDOW);
+        vm.expectEmit(address(loanRegistry));
+        emit LoanRegistryUpgradeable.InterestSettled(loanId, accrued, accrued - 500, 500);
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.closeLoan(loanId, ILoanRegistry.ClosureReason.EarlyRepayment);
     }
 
     function test_closeLoanWaitsOutTheReversalWindow() public {
