@@ -624,7 +624,7 @@ contract PocketTest is PipelineTestSetUp {
         address a = _stake(600);
         _defaultAt(3, 500, 200);
         _defaultAt(4, 500, 201);
-        assertEq(pocket.exposure(3), 400);
+        assertEq(pocket.exposure(3), 0);
         assertEq(pocket.exposure(4), 0);
 
         vm.roll(300);
@@ -820,7 +820,7 @@ contract PocketTest is PipelineTestSetUp {
         _stake(600);
         _defaultAt(3, 500, 200);
         _defaultAt(4, 500, 200);
-        assertEq(pocket.exposure(3), 400);
+        assertEq(pocket.exposure(3), 0);
         assertEq(pocket.exposure(4), 0);
 
         assertEq(_recoverLoan(4, 400, 0), 0);
@@ -974,8 +974,45 @@ contract PocketTest is PipelineTestSetUp {
 
         vm.revertToState(snapshot);
         (paid3, paid4) = _olderPocketsPaid(true);
-        assertEq(paid3, 80);
-        assertEq(paid4, 280);
+        assertEq(paid3, 79);
+        assertEq(paid4, 281);
+    }
+
+    function test_aYoungerGapIsKeptBackOnceAcrossTheOlderPockets() public {
+        uint256 snapshot = vm.snapshotState();
+        assertEq(_paidAfterAYoungerGap(2, false), 200);
+        vm.revertToState(snapshot);
+        assertEq(_paidAfterAYoungerGap(1, false), 200);
+        vm.revertToState(snapshot);
+        assertEq(_paidAfterAYoungerGap(2, true), 200);
+        vm.revertToState(snapshot);
+        assertEq(_paidAfterAYoungerGap(1, true), 200);
+    }
+
+    function test_eachGapIsSharedOnlyByThePocketsOlderThanIt() public {
+        _stake(600);
+        _defaultAt(3, 300, 200);
+        assertEq(_defaultAt(4, 400, 201), 300);
+        vm.roll(202);
+        deal(address(plUsd), address(sPlUsd), 10, true);
+        _stake(1_000);
+        _defaultAt(5, 300, 203);
+        assertEq(_defaultAt(6, 810, 204), 710);
+
+        vm.roll(300);
+        _recoverLoan(3, 300, 0);
+        _recoverLoan(5, 300, 0);
+        assertEq(pocket.pocket(3).reserved, 200);
+        assertEq(pocket.pocket(5).reserved, 75);
+        assertEq(pocket.exposure(3), 157);
+        assertEq(pocket.exposure(5), 43);
+
+        assertEq(pocket.settle(5), 32);
+        assertEq(pocket.pocket(3).reserved, 157);
+        assertEq(pocket.pocket(5).reserved, 43);
+        assertEq(pocket.settle(3), 0);
+        assertEq(pocket.settle(5), 0);
+        assertEq(pocket.uncovered(4) + pocket.uncovered(6), 200);
     }
 
     function test_aYoungerRecoveryReversedAfterSettleIsNotKeptBackForAgain() public {
@@ -988,7 +1025,7 @@ contract PocketTest is PipelineTestSetUp {
         assertEq(pocket.settle(3), 400);
 
         _reverse(4, 500, 0);
-        assertEq(pocket.exposure(3), 400);
+        assertEq(pocket.exposure(3), 0);
         (uint256 burned, uint256 covered) = _writeDown(4, 500);
         assertEq(burned, 100);
         assertEq(covered, 0);
@@ -1196,7 +1233,7 @@ contract PocketTest is PipelineTestSetUp {
         _assertReversalPocket(4, 0, 50);
         assertEq(pocket.pocket(pocketId).held, 50);
         assertEq(pocket.pocket(4).held, 300);
-        assertEq(pocket.exposure(3), 150);
+        assertEq(pocket.exposure(3), 0);
         assertEq(pocket.exposure(4), 0);
         assertEq(pocket.exposure(pocketId), 0);
 
@@ -1729,6 +1766,32 @@ contract PocketTest is PipelineTestSetUp {
         pocket.settle(4);
         _assertAllBacked(3, 4, 5);
         return (pocket.pocket(3).releasedTotal, pocket.pocket(4).releasedTotal);
+    }
+
+    function _paidAfterAYoungerGap(uint256 olderLoans, bool loss) private returns (uint256 paid) {
+        address a = _stake(600);
+        for (uint256 i; i < olderLoans; ++i) {
+            _defaultAt(3 + i, 600 / olderLoans, 200 + i);
+        }
+        assertEq(_defaultAt(5, 400, 202), 0);
+
+        vm.roll(300);
+        for (uint256 i; i < olderLoans; ++i) {
+            _recoverLoan(3 + i, 600 / olderLoans, 0);
+        }
+        if (loss) assertEq(_cover(200), 200);
+        (uint256 burned, uint256 covered) = _writeDown(5, 400);
+        assertEq(burned, 0);
+        assertEq(covered, loss ? 200 : 400);
+
+        _unlock();
+        uint256 owed = _owed(5);
+        for (uint256 i; i < olderLoans; ++i) {
+            pocket.settle(3 + i);
+            paid += _claim(a, 3 + i);
+            owed += _owed(3 + i);
+        }
+        assertEq(plUsd.balanceOf(address(pocket)), owed);
     }
 
     function _stake(uint256 amount) private returns (address lp) {
