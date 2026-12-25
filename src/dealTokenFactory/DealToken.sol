@@ -1,16 +1,35 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity =0.8.34;
 
-import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {ERC20Upgradeable} from "@openzeppelin/contracts-upgradeable/token/ERC20/ERC20Upgradeable.sol";
 
-contract DealToken is ERC20 {
-    address public immutable factory;
-
+/// @custom:oz-upgrades-unsafe-allow constructor
+contract DealToken is ERC20Upgradeable {
     error DealTokenOnlyFactory();
     error DealTokenNonTransferrable();
 
-    constructor(string memory name_, string memory symbol_) ERC20(name_, symbol_) {
-        factory = msg.sender;
+    /// @custom:storage-location erc7201:pipeline.storage.DealToken
+    struct DealTokenStorage {
+        address factory;
+    }
+
+    // keccak256(abi.encode(uint256(keccak256("pipeline.storage.DealToken")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant DealTokenStorageLocation =
+        0x50ef21d101a99b9fc6d1f165bc296ad24180b9eced25889df4e5a414d54e7400;
+
+    function _getDealTokenStorage() private pure returns (DealTokenStorage storage $) {
+        assembly {
+            $.slot := DealTokenStorageLocation
+        }
+    }
+
+    constructor() {
+        _disableInitializers();
+    }
+
+    function initialize(string memory name_, string memory symbol_) external initializer {
+        __ERC20_init(name_, symbol_);
+        _getDealTokenStorage().factory = msg.sender;
     }
 
     function mint(address to, uint256 amount) external {
@@ -23,6 +42,14 @@ contract DealToken is ERC20 {
         _burn(from, amount);
     }
 
+    function approve(address, uint256) public pure override returns (bool) {
+        revert DealTokenNonTransferrable();
+    }
+
+    function factory() public view returns (address) {
+        return _getDealTokenStorage().factory;
+    }
+
     function decimals() public pure override returns (uint8) {
         return 6;
     }
@@ -33,6 +60,6 @@ contract DealToken is ERC20 {
     }
 
     function _onlyFactory() private view {
-        if (msg.sender != factory) revert DealTokenOnlyFactory();
+        if (msg.sender != factory()) revert DealTokenOnlyFactory();
     }
 }

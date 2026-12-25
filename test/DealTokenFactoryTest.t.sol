@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.34;
 
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {UpgradeableBeacon} from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
+import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+
 import {ILoanRegistry} from "../src/interfaces/ILoanRegistry.sol";
 import {LoanRegistryUpgradeable} from "../src/loanRegistry/LoanRegistryUpgradeable.sol";
 import {DealToken} from "../src/dealTokenFactory/DealToken.sol";
@@ -17,6 +21,8 @@ contract DealTokenFactoryTest is PipelineTestSetUp {
     function test_setUp() public view {
         assertEq(dealTokenFactory.authority(), address(authority));
         assertEq(dealTokenFactory.loanRegistry(), address(loanRegistry));
+        assertEq(dealTokenFactory.dealTokenBeacon(), address(dealTokenBeacon));
+        assertEq(dealTokenBeacon.owner(), address(authority));
     }
 
     function test_registerDeal() public {
@@ -136,11 +142,8 @@ contract DealTokenFactoryTest is PipelineTestSetUp {
         debt.transfer(other, 1);
 
         vm.prank(capitalWallet);
-        debt.approve(other, 1);
-
-        vm.prank(other);
         vm.expectRevert(DealToken.DealTokenNonTransferrable.selector);
-        debt.transferFrom(capitalWallet, other, 1);
+        debt.approve(other, 1);
 
         vm.prank(other);
         vm.expectRevert(DealToken.DealTokenOnlyFactory.selector);
@@ -149,6 +152,45 @@ contract DealTokenFactoryTest is PipelineTestSetUp {
         vm.prank(capitalWallet);
         vm.expectRevert(DealToken.DealTokenOnlyFactory.selector);
         debt.burn(capitalWallet, 1);
+    }
+
+    function test_dealTokensUpgradeThroughTheBeacon() public {
+        uint256 loanId = _drawLoan();
+        DealToken debt = DealToken(_registerDeal(loanId).debt);
+
+        vm.prank(address(minter));
+        loanRegistry.disburse(loanId, 500 * UNIT, 0);
+        dealTokenFactory.syncDebt(loanId);
+
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        debt.initialize("name", "symbol");
+
+        DealToken newImplementation = new DealToken();
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        newImplementation.initialize("name", "symbol");
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, admin));
+        dealTokenBeacon.upgradeTo(address(newImplementation));
+
+        vm.prank(admin);
+        authority.execute(
+            address(dealTokenBeacon), abi.encodeCall(UpgradeableBeacon.upgradeTo, (address(newImplementation)))
+        );
+        assertEq(dealTokenBeacon.implementation(), address(newImplementation));
+
+        assertEq(debt.name(), "Pipeline DEBT0000");
+        assertEq(debt.factory(), address(dealTokenFactory));
+        assertEq(debt.balanceOf(capitalWallet), 500 * UNIT);
+
+        ILoanRegistry.RepaymentData memory repaymentData;
+        repaymentData.offtakerReceived = 200 * UNIT;
+        repaymentData.seniorPrincipalRepaid = 200 * UNIT;
+        vm.prank(address(minter));
+        loanRegistry.recordPayment(loanId, repaymentData);
+
+        dealTokenFactory.syncDebt(loanId);
+        assertEq(debt.balanceOf(capitalWallet), 300 * UNIT);
     }
 
     function test_setters() public {

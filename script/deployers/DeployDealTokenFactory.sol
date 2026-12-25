@@ -17,11 +17,12 @@ contract DeployDealTokenFactory is BaseDeployer {
     function _deployUpgradeable() internal override returns (address) {
         address authority = readPlain("AccessManager");
         (address loanRegistry,) = readUpgradeable("PipelineLoanRegistry");
+        address dealTokenBeacon = readPlain("DealTokenBeacon");
 
         Options memory opts;
         return Upgrades.deployUUPSProxy(
             "PipelineDealTokenFactory.sol",
-            abi.encodeCall(PipelineDealTokenFactory.initialize, (authority, loanRegistry)),
+            abi.encodeCall(PipelineDealTokenFactory.initialize, (authority, loanRegistry, dealTokenBeacon)),
             opts
         );
     }
