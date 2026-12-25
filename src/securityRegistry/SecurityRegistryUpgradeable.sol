@@ -214,7 +214,10 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
     function release(uint256 recordId, bytes32 reasonHash) external restricted whenNotPaused {
         SecurityRegistryStorage storage $ = _getSecurityRegistryStorage();
         Record storage recordData = _existingRecord($, recordId);
-        _requireOpen(recordData);
+        if (recordData.status > RecordStatus.Active) revert SecurityRegistryWrongRecordStatus();
+        if (_loanStatus($, recordData.loanId) == ILoanRegistry.LoanStatus.Default) {
+            revert SecurityRegistryWrongLoanStatus();
+        }
         _requireReleasable($, recordData);
         _release($, recordData, reasonHash, false);
     }

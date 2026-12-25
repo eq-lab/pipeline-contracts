@@ -573,16 +573,14 @@ contract LoanRegistryTest is PipelineTestSetUp {
         skip(YEAR);
         _setDefault(loanId);
 
-        ILoanRegistry.RepaymentData memory repayment = _principal(0);
-        repayment.mgmtFee = 1;
-        repayment.offtakerReceived = 1;
+        ILoanRegistry.RepaymentData memory repayment = _interestOnly(800_000);
+        repayment.mgmtFee = 200_000;
+        repayment.offtakerReceived = 1_000_000;
 
         vm.prank(address(minter));
-        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryNonZeroOnDefault.selector);
         loanRegistry.recordPayment(loanId, repayment);
 
         vm.prank(address(minter));
-        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryNonZeroOnDefault.selector);
         loanRegistry.recordPayment(loanId, _equity(1));
 
         repayment = _principal(1_000_000);

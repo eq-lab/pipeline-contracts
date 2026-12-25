@@ -311,7 +311,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _expectPerfectRevert(late, SecurityRegistryUpgradeable.SecurityRegistryLotEnforcementStarted.selector);
 
         vm.prank(securityAgent);
-        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryLtvTooHigh.selector);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryWrongLoanStatus.selector);
         securityRegistry.release(cash, _h(10));
 
         _markEnforced(blId);
@@ -320,8 +320,8 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 insurance =
             _register(loanId, lotId, _usdRecord(ISecurityRegistry.Protection.InsuranceLossPayee, 10_000_000));
         _perfect(insurance);
-        _release(warehouse);
-        _release(late);
+        _releaseWithConsent(warehouse);
+        _releaseWithConsent(late);
         assertEq(securityRegistryReader.collateralValue(loanId), 3_000_000 * UNIT);
         assertEq(_marginCallAt(loanId), START);
     }
@@ -560,9 +560,9 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256[3] memory recordIds = [pending, activeBl, enforced];
         for (uint256 i; i < recordIds.length; ++i) {
             vm.expectEmit(address(securityRegistry));
-            emit SecurityRegistryUpgradeable.RecordReleased(loanId, recordIds[i], _h(10), false);
+            emit SecurityRegistryUpgradeable.RecordReleased(loanId, recordIds[i], _h(14), true);
 
-            _release(recordIds[i]);
+            _releaseWithConsent(recordIds[i]);
             assertEq(
                 uint8(securityRegistry.record(recordIds[i]).status), uint8(ISecurityRegistry.RecordStatus.Released)
             );
@@ -617,6 +617,44 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _repayAll(loanId);
         _release(blId);
         assertEq(securityRegistryReader.records(loanId).length, 0);
+    }
+
+    function test_releasingOnADefaultedLoanOrUnderEnforcementNeedsConsent() public {
+        uint256 loanId = _loanWithTerms();
+        _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 10_000_000));
+        uint256 pending = _register(loanId, 0, _bl(10));
+        uint256 activeBl = _active(loanId, _bl(10));
+        uint256 enforced = _active(loanId, _bl(10));
+        _setDefault(loanId);
+        _startEnforcement(enforced);
+
+        vm.startPrank(securityAgent);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryWrongLoanStatus.selector);
+        securityRegistry.release(pending, _h(10));
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryWrongLoanStatus.selector);
+        securityRegistry.release(activeBl, _h(10));
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryWrongRecordStatus.selector);
+        securityRegistry.release(enforced, _h(10));
+        vm.stopPrank();
+
+        _releaseWithConsent(pending);
+
+        vm.prank(loanRegistryManager);
+        loanRegistry.cure(loanId);
+
+        vm.prank(securityAgent);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryWrongRecordStatus.selector);
+        securityRegistry.release(enforced, _h(10));
+
+        _release(activeBl);
+        _releaseWithConsent(enforced);
+
+        uint256[3] memory recordIds = [pending, activeBl, enforced];
+        for (uint256 i; i < recordIds.length; ++i) {
+            assertEq(
+                uint8(securityRegistry.record(recordIds[i]).status), uint8(ISecurityRegistry.RecordStatus.Released)
+            );
+        }
     }
 
     function test_enforcementNeedsADefaultedLoanAndAnActiveRecord() public {
@@ -685,7 +723,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         uint256 lotId = securityRegistry.record(blId).lotId;
         _setDefault(loanId);
         _startEnforcement(blId);
-        _release(blId);
+        _releaseWithConsent(blId);
 
         uint256 warehouse = _register(loanId, lotId, _goodsRecord(ISecurityRegistry.Protection.WarehousePledge, 10_000));
         _expectPerfectRevert(warehouse, SecurityRegistryUpgradeable.SecurityRegistryLotEnforcementStarted.selector);
