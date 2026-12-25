@@ -215,10 +215,11 @@ contract PipelineTestSetUp is Test {
 
         roleId = uint64(bytes8(keccak256("SECURITY_RISK_COUNCIL")));
 
-        selectors = new bytes4[](3);
+        selectors = new bytes4[](4);
         selectors[0] = SecurityRegistryUpgradeable.setTerms.selector;
         selectors[1] = SecurityRegistryUpgradeable.releaseWithConsent.selector;
         selectors[2] = SecurityRegistryUpgradeable.resolveFlag.selector;
+        selectors[3] = SecurityRegistryUpgradeable.cancelEnforcement.selector;
 
         vm.startPrank(admin);
         authority.grantRole(roleId, securityRiskCouncil, 0);
