@@ -748,6 +748,7 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         _startEnforcement(blId);
 
         vm.startPrank(loanRegistryManager);
+        dealTokenFactory.registerDeal(loanId);
         loanRegistry.writeDown(loanId, loanRegistry.outstanding(loanId));
         loanRegistry.closeDefaulted(loanId, ILoanRegistry.ClosureReason.Default);
         vm.stopPrank();
