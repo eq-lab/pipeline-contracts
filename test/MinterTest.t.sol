@@ -702,6 +702,34 @@ contract MinterTest is PipelineTestSetUp {
         minter.openRamp(MinterUpgradeable.RampDirection.UsdcToBank, 101, _h(2));
     }
 
+    function test_aUsdcToBankRampCannotUseCustodyAnOpenRampAlreadyHolds() public {
+        deal(address(usdc), yieldCustody, 100);
+
+        vm.startPrank(minterOps);
+        uint256 first = minter.openRamp(MinterUpgradeable.RampDirection.UsdcToBank, 100, _h(1));
+
+        vm.expectRevert(abi.encodeWithSelector(MinterUpgradeable.MinterInsufficientCustody.selector, 100));
+        minter.openRamp(MinterUpgradeable.RampDirection.UsdcToBank, 100, _h(2));
+
+        minter.closeRamp(first, 100, _h(3));
+        minter.openRamp(MinterUpgradeable.RampDirection.UsdcToBank, 100, _h(4));
+        vm.stopPrank();
+
+        assertEq(minterReader.bankCash(), 100);
+        assertEq(minterReader.inFlight(), 100);
+    }
+
+    function test_setCustodiansRejectsACustodianListedTwice() public {
+        address[] memory custodians = new address[](3);
+        custodians[0] = yieldCustody;
+        custodians[1] = makeAddr("custodianWallet");
+        custodians[2] = yieldCustody;
+
+        vm.prank(admin);
+        vm.expectRevert(MinterUpgradeable.MinterSameValue.selector);
+        minter.setCustodians(custodians);
+    }
+
     function test_bankToUsdcRamp() public {
         _wireInLp(500, 1);
 
