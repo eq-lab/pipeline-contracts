@@ -99,6 +99,12 @@ contract PipelineWithdrawalQueueTest is PipelineTestSetUp {
         assert(request.claimed);
     }
 
+    function test_anUnissuedRequestIsNotClaimable() public {
+        deal(address(usdc), tokenHolder, 1e18);
+
+        assert(!withdrawalQueue.isClaimable(withdrawalQueue.nextRequestId()));
+    }
+
     function test_pauses() public {
         vm.prank(queueManager);
         withdrawalQueue.pause();

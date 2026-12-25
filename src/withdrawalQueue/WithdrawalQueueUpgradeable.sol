@@ -110,7 +110,7 @@ abstract contract WithdrawalQueueUpgradeable is PausableUpgradeable, VerifiedReq
     function isClaimable(uint256 requestId) external view returns (bool) {
         WithdrawalQueueStorage storage $ = _getWithdrawalQueueStorage();
         Request memory request = requests(requestId);
-        return !request.claimed && $.share.hasAccess(request.user)
+        return request.amount != 0 && !request.claimed && $.share.hasAccess(request.user)
             && $.queued[requestId] + _claimedAfter($, requestId) <= claimableAmount();
     }
 
