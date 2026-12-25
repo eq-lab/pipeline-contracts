@@ -1071,6 +1071,37 @@ contract MinterTest is PipelineTestSetUp {
         _assertBacked();
     }
 
+    function test_aDefaultedRecoveryCarriesTheOriginatorsShareAndPreDefaultFees() public {
+        _wireInLp(1_000 * UNIT, 1);
+        uint256 loanId = _drawLoan();
+        _disburse(loanId, 500 * UNIT, 2);
+        skip(YEAR);
+        _default(loanId);
+        uint256 bankBefore = minterReader.bankCash();
+
+        ILoanRegistry.RepaymentData memory repaymentData;
+        repaymentData.offtakerReceived = 340 * UNIT;
+        repaymentData.seniorPrincipalRepaid = 250 * UNIT;
+        repaymentData.seniorInterest = 32 * UNIT;
+        repaymentData.mgmtFee = 8 * UNIT;
+        repaymentData.equityDistributed = 50 * UNIT;
+
+        vm.expectEmit(address(loanRegistry));
+        emit LoanRegistryUpgradeable.PaymentRecorded(loanId, 0, repaymentData, 250 * UNIT);
+        vm.expectEmit(address(minter));
+        emit MinterUpgradeable.CashRepaid(loanId, 0, 0, 258 * UNIT, 8 * UNIT, 0, _h(3));
+
+        vm.prank(mintCaller);
+        uint256 repaymentId = minter.repay(loanId, repaymentData, 0, _h(3), 0);
+
+        assertEq(minterReader.bankCash(), bankBefore + 258 * UNIT);
+        assertEq(loanRegistry.outstanding(loanId), 250 * UNIT);
+        assertEq(pocket.pocket(loanId).releasedTotal, 250 * UNIT);
+        assertEq(minterReader.repayment(loanId, repaymentId).released, 250 * UNIT);
+        assertEq(minterReader.pendingFees(), 8 * UNIT);
+        _assertBacked();
+    }
+
     function test_aLossTheVaultCannotTakeIsCoveredByThePocketsFirst() public {
         _wireInLp(100, 1);
         vm.mockCall(address(pocket), abi.encodeCall(IPocket.cover, (50)), abi.encode(uint256(30)));

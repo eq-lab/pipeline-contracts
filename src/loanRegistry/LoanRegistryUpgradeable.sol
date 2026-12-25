@@ -78,7 +78,6 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
     error LoanRegistryAmountExceedsOutstanding(uint256 outstanding);
     error LoanRegistryRepaidExceedsDisbursed(uint256 repaidAndWrittenDown, uint256 disbursed);
     error LoanRegistryFeesExceedCap(uint256 feeCap);
-    error LoanRegistryNonZeroOnDefault();
     error LoanRegistryRepaymentAlreadyReversed();
     error LoanRegistryCarvedOut();
     error LoanRegistryOutstandingNotZero();
@@ -589,10 +588,6 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
                 != repayment.offtakerReceived
         ) {
             revert LoanRegistryWrongRepaymentData();
-        }
-
-        if (loan.status == LoanStatus.Default && (fees != 0 || repayment.equityDistributed != 0)) {
-            revert LoanRegistryNonZeroOnDefault();
         }
 
         uint256 maxSeniorInterest = _accruedInterest($, loanId);
