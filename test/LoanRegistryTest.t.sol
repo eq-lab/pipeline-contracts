@@ -405,12 +405,30 @@ contract LoanRegistryTest is PipelineTestSetUp {
         loanRegistry.undisburse(loanId, 200_000_000, 1);
 
         _setDefault(loanId);
+
+        vm.prank(address(minter));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                LoanRegistryUpgradeable.LoanRegistryWrongCurrentStatus.selector, ILoanRegistry.LoanStatus.Default
+            )
+        );
+        loanRegistry.undisburse(loanId, 1, 0);
+
         vm.prank(loanRegistryManager);
         loanRegistry.cure(loanId);
 
         vm.prank(address(minter));
         vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryCarvedOut.selector);
         loanRegistry.undisburse(loanId, 1, 0);
+    }
+
+    function test_recordPaymentRejectsAnEmptyRepayment() public {
+        uint256 loanId = _drawAndDisburse();
+        ILoanRegistry.RepaymentData memory empty;
+
+        vm.prank(address(minter));
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryInvalidAmount.selector);
+        loanRegistry.recordPayment(loanId, empty);
     }
 
     function test_recordPayment() public {
@@ -762,7 +780,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
         for (uint256 i; i < 100; ++i) {
             time += 1 hours;
             vm.warp(time);
-            _recordPayment(loanId, _interestOnly(0));
+            _recordPayment(loanId, _interestOnly(1));
         }
         assertEq(loanRegistryReader.mutableLoanData(loanId).nextEconomicsEpochsId, epochsBefore + 100);
 
@@ -775,7 +793,7 @@ contract LoanRegistryTest is PipelineTestSetUp {
         assertEq(_accruedInterest(loanId) - before, _restored(half, uint256(RATE) * 100 hours));
 
         vm.warp(start + 30 * DAY);
-        _assertWithinRounding(_accruedInterest(loanId), _accruedInterest(control), 102);
+        _assertWithinRounding(_accruedInterest(loanId) + 100, _accruedInterest(control), 102);
     }
 
     function test_unrecordPaymentCarvesOutWhatTheVaultNeverFunded() public {
