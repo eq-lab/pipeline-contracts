@@ -28,6 +28,7 @@ contract WhitelistAccessUpgradeable is IWhitelist, AccessManagedUpgradeable {
 
     error WhitelistAccessAlreadyAllowed();
     error WhitelistAccessNoAllowance();
+    error WhitelistAccessZeroAddress();
 
     function __WhitelistAccess_init(address authority) internal onlyInitializing {
         __AccessManaged_init(authority);
@@ -43,6 +44,7 @@ contract WhitelistAccessUpgradeable is IWhitelist, AccessManagedUpgradeable {
     }
 
     function disallow(address user) external restricted {
+        if (user == address(0)) revert WhitelistAccessZeroAddress();
         if (!_isAllowed(user)) revert WhitelistAccessNoAllowance();
 
         WhitelistAccessStorage storage $ = _getWhitelistAccessStorage();
