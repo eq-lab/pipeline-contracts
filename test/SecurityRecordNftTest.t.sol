@@ -50,6 +50,13 @@ contract SecurityRecordNftTest is PipelineTestSetUp {
         vm.stopPrank();
     }
 
+    function test_measuredRejectsAnUnknownInspection() public {
+        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftNonExistentInspection.selector);
+        securityRecordNft.measured(0);
+        vm.expectRevert(PipelineSecurityRecordNft.SecurityRecordNftNonExistentInspection.selector);
+        securityRecordNft.measured(1);
+    }
+
     function test_mintRejectsTooManyDocs() public {
         ISecurityRecordNft.RecordDetails memory newDetails = _details();
         newDetails.docs = new ISecurityRecordNft.Doc[](securityRecordNft.MAX_DOCS_PER_RECORD() + 1);
