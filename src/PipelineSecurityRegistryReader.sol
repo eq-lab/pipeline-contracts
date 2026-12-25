@@ -107,7 +107,7 @@ contract PipelineSecurityRegistryReader {
             counted[count++] = CountedRecord({
                 recordId: recordData.recordId,
                 countedQuantity: countedQuantity,
-                valuePerUnit: recordData.mark.valuePerUnit,
+                valuePerUnit: _isGoods(recordData.protection) ? recordData.mark.valuePerUnit : PAR_VALUE,
                 markAt: recordData.mark.at,
                 stale: stale,
                 flagged: flagged
