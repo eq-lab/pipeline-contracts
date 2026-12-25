@@ -183,6 +183,7 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         uint256 pendingFees;
         address yieldSource;
         address yieldDestination;
+        uint256 committedCustody;
     }
 
     // keccak256(abi.encode(uint256(keccak256("pipeline.storage.Minter")) - 1)) & ~bytes32(uint256(0xff))
@@ -415,8 +416,10 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
         _consumeRef($, refHash);
 
         if (direction == RampDirection.UsdcToBank) {
+            uint256 committed = $.committedCustody + amount;
             uint256 custodyTotal = _custodyTotal($);
-            if (custodyTotal < amount) revert MinterInsufficientCustody(custodyTotal);
+            if (custodyTotal < committed) revert MinterInsufficientCustody(custodyTotal);
+            $.committedCustody = committed;
         } else {
             _subBankCash($, amount);
         }
@@ -438,7 +441,10 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
 
         _consumeRef($, refHash);
         $.inFlight -= amount;
-        if (rampData.direction == RampDirection.UsdcToBank) $.bankCash += received;
+        if (rampData.direction == RampDirection.UsdcToBank) {
+            $.bankCash += received;
+            $.committedCustody -= amount;
+        }
 
         uint256 loss = amount - received;
         if (loss != 0) {
@@ -525,6 +531,9 @@ abstract contract MinterUpgradeable is RateLimiterUpgradeable, PausableUpgradeab
     function setCustodians(address[] calldata newCustodians) external restricted {
         for (uint256 i; i < newCustodians.length; ++i) {
             if (newCustodians[i] == address(0)) revert MinterZeroAddress();
+            for (uint256 j; j < i; ++j) {
+                if (newCustodians[j] == newCustodians[i]) revert MinterSameValue();
+            }
         }
         _getMinterStorage().custodians = newCustodians;
 
