@@ -607,6 +607,32 @@ contract SecurityRegistryTest is PipelineTestSetUp {
         assertEq(securityRegistryReader.records(loanId).length, 0);
     }
 
+    function test_unpaidInterestKeepsTheCollateralOnceThePrincipalIsRepaid() public {
+        uint256 loanId = _loanWithTerms();
+        uint256 blId = _active(loanId, _bl(10_000));
+        _revalue(blId, 10_000);
+        uint256 cash = _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 1_000_000));
+        skip(30 * DAY);
+
+        ILoanRegistry.RepaymentData memory repayment;
+        repayment.offtakerReceived = SENIOR;
+        repayment.seniorPrincipalRepaid = SENIOR;
+        vm.prank(address(minter));
+        loanRegistry.recordPayment(loanId, repayment);
+        assertGt(loanRegistry.loanMoney(loanId).accruedInterest, 0);
+
+        _release(cash);
+        assertEq(_marginCallAt(loanId), 0);
+
+        vm.prank(securityAgent);
+        vm.expectRevert(SecurityRegistryUpgradeable.SecurityRegistryLtvTooHigh.selector);
+        securityRegistry.release(blId, _h(10));
+
+        _repay(loanId, 0);
+        _release(blId);
+        assertEq(securityRegistryReader.records(loanId).length, 0);
+    }
+
     function test_releasingOnADefaultedLoanOrUnderEnforcementNeedsConsent() public {
         uint256 loanId = _loanWithTerms();
         _active(loanId, _usdRecord(ISecurityRegistry.Protection.CashCover, 10_000_000));

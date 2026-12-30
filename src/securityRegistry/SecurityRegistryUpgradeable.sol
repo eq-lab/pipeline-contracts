@@ -667,8 +667,6 @@ abstract contract SecurityRegistryUpgradeable is AccessManagedUpgradeable, Pausa
 
         uint256 loanId = recordData.loanId;
         ILoanRegistry.LoanMoney memory money = _loanMoney($, loanId);
-        if (money.outstanding == 0) return;
-
         uint32 advanceRatioBps = _loanTerms($, loanId).advanceRatioBps;
         (uint256 value,) = _valuation($, loanId, recordData.recordId, 0);
         if (_ltvBps(_facilityDebt($, loanId, money), value) > advanceRatioBps) {
