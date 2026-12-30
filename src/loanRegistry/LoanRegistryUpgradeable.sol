@@ -494,6 +494,10 @@ abstract contract LoanRegistryUpgradeable is ERC721PausableUpgradeable, ILoanReg
             revert LoanRegistryInvalidClosureReason();
         }
         if (_outstanding(loan) != 0) revert LoanRegistryOutstandingNotZero();
+        uint256 lastRepaymentAt = $.lastRepaymentAt[loanId];
+        if (lastRepaymentAt != 0 && block.timestamp < lastRepaymentAt + REVERSAL_WINDOW) {
+            revert LoanRegistryReversalWindowOpen();
+        }
 
         _close($, loanId, reason, _accruedInterest($, loanId));
     }
