@@ -1342,6 +1342,24 @@ contract LoanRegistryTest is PipelineTestSetUp {
         assertEq(uint8(loan.closureReason), uint8(ILoanRegistry.ClosureReason.Default));
     }
 
+    function test_closeDefaultedWaitsOutTheReversalWindow() public {
+        uint256 loanId = _drawAndDisburse();
+        _setDefault(loanId);
+        _recordPayment(loanId, _principal(SENIOR_TRANCHE / 2));
+
+        vm.startPrank(loanRegistryManager);
+        loanRegistry.writeDown(loanId, SENIOR_TRANCHE / 2);
+
+        skip(REVERSAL_WINDOW - 1);
+        vm.expectRevert(LoanRegistryUpgradeable.LoanRegistryReversalWindowOpen.selector);
+        loanRegistry.closeDefaulted(loanId, ILoanRegistry.ClosureReason.Default);
+
+        skip(1);
+        loanRegistry.closeDefaulted(loanId, ILoanRegistry.ClosureReason.Default);
+        vm.stopPrank();
+        assertEq(uint8(loanRegistry.status(loanId)), uint8(ILoanRegistry.LoanStatus.Closed));
+    }
+
     function test_closeDefaultedReverts() public {
         uint256 loanId = _drawAndDisburse();
 
