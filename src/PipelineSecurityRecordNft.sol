@@ -273,13 +273,14 @@ contract PipelineSecurityRecordNft is UUPSUpgradeable, AccessManagedUpgradeable,
             outOfTolerance
         );
 
-        bool flagged = outOfTolerance && (becameLatest || _flaggedBy(recordId) == 0);
+        bool heldBack = outOfTolerance && latest.inspectionId != 0 && quantity > latest.quantity;
+        bool flagged = outOfTolerance && ((becameLatest && !heldBack) || _flaggedBy(recordId) == 0);
         if (flagged) emit RecordFlagged(context.loanId, recordId, inspectionId);
         uint256 countedRecordId;
         if (becameLatest || inspectionData.kind == InspectionKind.SamplingAssay) {
-            countedRecordId = _flagCountedRecord(inspectionData, context, becameLatest);
+            countedRecordId = _flagCountedRecord(inspectionData, context, becameLatest && !heldBack);
         }
-        if (outOfTolerance && latest.inspectionId != 0 && quantity > latest.quantity) becameLatest = false;
+        if (heldBack) becameLatest = false;
 
         $.securityRegistry
             .applyInspection(recordId, inspectionId, inspectedAt, quantity, becameLatest, flagged, countedRecordId);
